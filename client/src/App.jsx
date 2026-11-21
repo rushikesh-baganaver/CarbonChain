@@ -1,0 +1,1350 @@
+import { useEffect, useState } from "react";
+import "./App.css";
+
+const API_URL = "http://localhost:5000/api";
+
+function App() {
+  const [projects, setProjects] = useState([]);
+
+  const [stats, setStats] = useState({
+    totalCarbonCredits: 0,
+    verifiedProjects: 0,
+    creditsIssued: 0,
+    creditsRetired: 0,
+    tokenizedCredits: 0,
+  });
+
+  const [marketplace, setMarketplace] = useState([]);
+
+  const [portfolio, setPortfolio] = useState({
+    holdings: [],
+    totalCredits: 0,
+    totalSpent: 0,
+  });
+
+  const [trades, setTrades] = useState([]);
+
+  const [showForm, setShowForm] = useState(false);
+  const [showMarketplace, setShowMarketplace] = useState(false);
+  const [showPortfolio, setShowPortfolio] = useState(false);
+  const [showTrades, setShowTrades] = useState(false);
+
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [actionId, setActionId] = useState(null);
+
+  const [formData, setFormData] = useState({
+    name: "",
+    type: "",
+    location: "",
+    description: "",
+    carbonReduction: "",
+    evidence: "",
+  });
+
+  // =====================================================
+  // FETCH PROJECTS
+  // =====================================================
+
+  const fetchProjects = async () => {
+    try {
+      const response = await fetch(`${API_URL}/projects`);
+
+      if (!response.ok) {
+        throw new Error("Failed to fetch projects");
+      }
+
+      const data = await response.json();
+
+      setProjects(data);
+    } catch (error) {
+      console.error("Error fetching projects:", error);
+      alert("Unable to connect to the CarbonChain server.");
+    }
+  };
+
+  // =====================================================
+  // FETCH STATS
+  // =====================================================
+
+  const fetchStats = async () => {
+    try {
+      const response = await fetch(`${API_URL}/stats`);
+
+      if (!response.ok) {
+        throw new Error("Failed to fetch statistics");
+      }
+
+      const data = await response.json();
+
+      setStats(data);
+    } catch (error) {
+      console.error("Error fetching statistics:", error);
+    }
+  };
+
+  // =====================================================
+  // FETCH MARKETPLACE
+  // =====================================================
+
+  const fetchMarketplace = async () => {
+    try {
+      const response = await fetch(`${API_URL}/marketplace`);
+
+      if (!response.ok) {
+        throw new Error("Failed to fetch marketplace");
+      }
+
+      const data = await response.json();
+
+      setMarketplace(data);
+    } catch (error) {
+      console.error("Error fetching marketplace:", error);
+    }
+  };
+
+  // =====================================================
+  // FETCH PORTFOLIO
+  // =====================================================
+
+  const fetchPortfolio = async () => {
+    try {
+      const response = await fetch(`${API_URL}/portfolio`);
+
+      if (!response.ok) {
+        throw new Error("Failed to fetch portfolio");
+      }
+
+      const data = await response.json();
+
+      setPortfolio(data);
+    } catch (error) {
+      console.error("Error fetching portfolio:", error);
+    }
+  };
+
+  // =====================================================
+  // FETCH TRADES
+  // =====================================================
+
+  const fetchTrades = async () => {
+    try {
+      const response = await fetch(`${API_URL}/trades`);
+
+      if (!response.ok) {
+        throw new Error("Failed to fetch trades");
+      }
+
+      const data = await response.json();
+
+      setTrades(data);
+    } catch (error) {
+      console.error("Error fetching trades:", error);
+    }
+  };
+
+  // =====================================================
+  // REFRESH EVERYTHING
+  // =====================================================
+
+  const refreshData = async () => {
+    await Promise.all([
+      fetchProjects(),
+      fetchStats(),
+      fetchMarketplace(),
+      fetchPortfolio(),
+      fetchTrades(),
+    ]);
+
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    refreshData();
+  }, []);
+
+  // =====================================================
+  // FORM
+  // =====================================================
+
+  const handleChange = (e) => {
+    setFormData({
+      ...formData,
+      [e.target.name]: e.target.value,
+    });
+  };
+
+  const resetForm = () => {
+    setFormData({
+      name: "",
+      type: "",
+      location: "",
+      description: "",
+      carbonReduction: "",
+      evidence: "",
+    });
+  };
+
+  // =====================================================
+  // REGISTER PROJECT
+  // =====================================================
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+
+    try {
+      setSubmitting(true);
+
+      const response = await fetch(`${API_URL}/projects`, {
+        method: "POST",
+
+        headers: {
+          "Content-Type": "application/json",
+        },
+
+        body: JSON.stringify({
+          ...formData,
+          carbonReduction: Number(formData.carbonReduction),
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          data.message || "Failed to register project"
+        );
+      }
+
+      resetForm();
+
+      setShowForm(false);
+
+      await refreshData();
+
+      alert("Project registered successfully.");
+    } catch (error) {
+      console.error(error);
+      alert(error.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // =====================================================
+  // PROJECT ACTION
+  // =====================================================
+
+  const performAction = async (
+    id,
+    action,
+    successMessage
+  ) => {
+    try {
+      setActionId(`${action}-${id}`);
+
+      const response = await fetch(
+        `${API_URL}/projects/${id}/${action}`,
+        {
+          method: "PUT",
+        }
+      );
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          data.message || `Failed to ${action} project`
+        );
+      }
+
+      await refreshData();
+
+      alert(successMessage);
+    } catch (error) {
+      console.error(error);
+      alert(error.message);
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  // =====================================================
+  // DELETE PROJECT
+  // =====================================================
+
+  const handleDelete = async (id) => {
+    const confirmed = window.confirm(
+      "Are you sure you want to delete this project?"
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      setActionId(`delete-${id}`);
+
+      const response = await fetch(
+        `${API_URL}/projects/${id}`,
+        {
+          method: "DELETE",
+        }
+      );
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          data.message || "Failed to delete project"
+        );
+      }
+
+      await refreshData();
+
+      alert("Project deleted successfully.");
+    } catch (error) {
+      console.error(error);
+      alert(error.message);
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  // =====================================================
+  // BUY CARBON CREDITS
+  // =====================================================
+
+  const handleBuyCredits = async (tokenId, availableCredits) => {
+    const input = window.prompt(
+      `How many carbon credits do you want to buy?\n\nAvailable: ${availableCredits} tCO₂e`
+    );
+
+    if (input === null) {
+      return;
+    }
+
+    const quantity = Number(input);
+
+    if (
+      !Number.isFinite(quantity) ||
+      quantity <= 0
+    ) {
+      alert("Please enter a valid positive number.");
+      return;
+    }
+
+    if (quantity > availableCredits) {
+      alert("You cannot buy more credits than are available.");
+      return;
+    }
+
+    try {
+      setActionId(`buy-${tokenId}`);
+
+      const response = await fetch(
+        `${API_URL}/marketplace/buy`,
+        {
+          method: "POST",
+
+          headers: {
+            "Content-Type": "application/json",
+          },
+
+          body: JSON.stringify({
+            tokenId,
+            credits: quantity,
+          }),
+        }
+      );
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          data.message || "Failed to purchase credits"
+        );
+      }
+
+      await refreshData();
+
+      alert(
+        `Purchase successful!\n\nCredits purchased: ${data.creditsPurchased} tCO₂e\nTotal amount: ₹${data.totalAmount}`
+      );
+    } catch (error) {
+      console.error(error);
+      alert(error.message);
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  // =====================================================
+  // STATUS CLASS
+  // =====================================================
+
+  const getStatusClass = (status) => {
+    if (status === "Verified") {
+      return "verified";
+    }
+
+    if (status === "Issued") {
+      return "issued";
+    }
+
+    if (status === "Tokenized") {
+      return "tokenized";
+    }
+
+    if (status === "Retired") {
+      return "retired";
+    }
+
+    return "pending";
+  };
+
+  // =====================================================
+  // LOADING
+  // =====================================================
+
+  if (loading) {
+    return (
+      <div className="app">
+        <header>
+          <h1>CarbonChain</h1>
+          <p>
+            Tokenized Carbon Credit Trading with
+            Proof-of-Impact Oracles
+          </p>
+        </header>
+
+        <main>
+          <div className="empty">
+            <h2>Loading CarbonChain...</h2>
+            <p>Connecting to the CarbonChain server.</p>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  // =====================================================
+  // UI
+  // =====================================================
+
+  return (
+    <div className="app">
+
+      {/* =================================================
+          HEADER
+      ================================================= */}
+
+      <header>
+        <h1>CarbonChain</h1>
+
+        <p>
+          Tokenized Carbon Credit Trading with
+          Proof-of-Impact Oracles
+        </p>
+      </header>
+
+      <main>
+
+        {/* =================================================
+            DASHBOARD
+        ================================================= */}
+
+        <h2>Dashboard</h2>
+
+        <div className="stats">
+
+          <div className="card">
+            <h3>Total Carbon Credits</h3>
+            <p>
+              {stats.totalCarbonCredits} tCO₂e
+            </p>
+          </div>
+
+          <div className="card">
+            <h3>Verified Projects</h3>
+            <p>
+              {stats.verifiedProjects}
+            </p>
+          </div>
+
+          <div className="card">
+            <h3>Credits Issued</h3>
+            <p>
+              {stats.creditsIssued} tCO₂e
+            </p>
+          </div>
+
+          <div className="card">
+            <h3>Credits Retired</h3>
+            <p>
+              {stats.creditsRetired} tCO₂e
+            </p>
+          </div>
+
+        </div>
+
+        {/* =================================================
+            WORKFLOW
+        ================================================= */}
+
+        <section className="workflow">
+
+          <h2>CarbonChain Workflow</h2>
+
+          <div className="workflow-grid">
+
+            <div>
+              1️⃣ Register Environmental Project
+            </div>
+
+            <div>
+              2️⃣ Submit Environmental Evidence
+            </div>
+
+            <div>
+              3️⃣ Proof-of-Impact Oracle Verification
+            </div>
+
+            <div>
+              4️⃣ Carbon Credit Issuance
+            </div>
+
+            <div>
+              5️⃣ Tokenized Credit Trading
+            </div>
+
+            <div>
+              6️⃣ Carbon Credit Retirement
+            </div>
+
+          </div>
+
+        </section>
+
+        {/* =================================================
+            PROJECTS
+        ================================================= */}
+
+        <section className="project-section">
+
+          <div className="section-header">
+
+            <h2>
+              Environmental Projects
+            </h2>
+
+            <button
+              onClick={() =>
+                setShowForm(!showForm)
+              }
+            >
+              {showForm
+                ? "Close Form"
+                : "+ Register Project"}
+            </button>
+
+          </div>
+
+          {/* =================================================
+              REGISTRATION FORM
+          ================================================= */}
+
+          {showForm && (
+
+            <form
+              className="project-form"
+              onSubmit={handleSubmit}
+            >
+
+              <h3>
+                Register Environmental Project
+              </h3>
+
+              <label>
+                Project Name
+              </label>
+
+              <input
+                type="text"
+                name="name"
+                value={formData.name}
+                onChange={handleChange}
+                placeholder="Example: Solar Energy Project"
+                required
+              />
+
+              <label>
+                Project Type
+              </label>
+
+              <select
+                name="type"
+                value={formData.type}
+                onChange={handleChange}
+                required
+              >
+
+                <option value="">
+                  Select project type
+                </option>
+
+                <option value="Renewable Energy">
+                  Renewable Energy
+                </option>
+
+                <option value="Afforestation">
+                  Afforestation
+                </option>
+
+                <option value="Waste Management">
+                  Waste Management
+                </option>
+
+                <option value="Energy Efficiency">
+                  Energy Efficiency
+                </option>
+
+                <option value="Other">
+                  Other
+                </option>
+
+              </select>
+
+              <label>
+                Project Location
+              </label>
+
+              <input
+                type="text"
+                name="location"
+                value={formData.location}
+                onChange={handleChange}
+                placeholder="Example: Nashik, Maharashtra"
+                required
+              />
+
+              <label>
+                Project Description
+              </label>
+
+              <textarea
+                name="description"
+                value={formData.description}
+                onChange={handleChange}
+                placeholder="Describe the environmental project"
+                required
+              />
+
+              <label>
+                Estimated Carbon Reduction (tCO₂e)
+              </label>
+
+              <input
+                type="number"
+                name="carbonReduction"
+                value={formData.carbonReduction}
+                onChange={handleChange}
+                placeholder="Example: 100"
+                min="0"
+                required
+              />
+
+              <label>
+                Environmental Evidence
+              </label>
+
+              <textarea
+                name="evidence"
+                value={formData.evidence}
+                onChange={handleChange}
+                placeholder="Describe the evidence supporting the environmental impact"
+                required
+              />
+
+              <button
+                type="submit"
+                className="submit-btn"
+                disabled={submitting}
+              >
+                {submitting
+                  ? "Registering..."
+                  : "Submit Project"}
+              </button>
+
+            </form>
+
+          )}
+
+          {/* =================================================
+              PROJECT LIST
+          ================================================= */}
+
+          {projects.length === 0 ? (
+
+            <div className="empty">
+
+              <p>
+                No environmental projects registered yet.
+              </p>
+
+            </div>
+
+          ) : (
+
+            <div className="project-list">
+
+              {projects.map((project) => (
+
+                <div
+                  className="project-card"
+                  key={project.id}
+                >
+
+                  <div className="project-info">
+
+                    <h3>
+                      {project.name}
+                    </h3>
+
+                    <p>
+                      <strong>
+                        Type:
+                      </strong>{" "}
+                      {project.type}
+                    </p>
+
+                    <p>
+                      <strong>
+                        Location:
+                      </strong>{" "}
+                      {project.location}
+                    </p>
+
+                    <p>
+                      {project.description}
+                    </p>
+
+                    <div className="credit-info">
+
+                      <span>
+                        Estimated Reduction:{" "}
+                        <strong>
+                          {project.carbonReduction}
+                        </strong>{" "}
+                        tCO₂e
+                      </span>
+
+                      {project.issuedCredits > 0 && (
+                        <span>
+                          Issued:{" "}
+                          <strong>
+                            {project.issuedCredits}
+                          </strong>{" "}
+                          credits
+                        </span>
+                      )}
+
+                      {project.tokenizedCredits > 0 && (
+                        <span>
+                          Tokenized:{" "}
+                          <strong>
+                            {project.tokenizedCredits}
+                          </strong>{" "}
+                          credits
+                        </span>
+                      )}
+
+                      {project.retiredCredits > 0 && (
+                        <span>
+                          Retired:{" "}
+                          <strong>
+                            {project.retiredCredits}
+                          </strong>{" "}
+                          credits
+                        </span>
+                      )}
+
+                    </div>
+
+                    {/* =================================================
+                        PROJECT ACTIONS
+                    ================================================= */}
+
+                    <div className="project-actions">
+
+                      {project.status ===
+                        "Pending Verification" && (
+
+                        <button
+                          className="verify-btn"
+                          disabled={
+                            actionId ===
+                            `verify-${project.id}`
+                          }
+                          onClick={() =>
+                            performAction(
+                              project.id,
+                              "verify",
+                              "Project verified successfully."
+                            )
+                          }
+                        >
+                          {actionId ===
+                          `verify-${project.id}`
+                            ? "Verifying..."
+                            : "Verify Project"}
+                        </button>
+
+                      )}
+
+                      {project.status ===
+                        "Verified" && (
+
+                        <button
+                          className="issue-btn"
+                          disabled={
+                            actionId ===
+                            `issue-${project.id}`
+                          }
+                          onClick={() =>
+                            performAction(
+                              project.id,
+                              "issue",
+                              "Carbon credits issued successfully."
+                            )
+                          }
+                        >
+                          {actionId ===
+                          `issue-${project.id}`
+                            ? "Issuing..."
+                            : "Issue Credits"}
+                        </button>
+
+                      )}
+
+                      {project.status ===
+                        "Issued" && (
+
+                        <button
+                          className="tokenize-btn"
+                          disabled={
+                            actionId ===
+                            `tokenize-${project.id}`
+                          }
+                          onClick={() =>
+                            performAction(
+                              project.id,
+                              "tokenize",
+                              "Carbon credits tokenized successfully."
+                            )
+                          }
+                        >
+                          {actionId ===
+                          `tokenize-${project.id}`
+                            ? "Tokenizing..."
+                            : "Tokenize Credits"}
+                        </button>
+
+                      )}
+
+                      {(project.status ===
+                        "Issued" ||
+                        project.status ===
+                          "Tokenized") && (
+
+                        <button
+                          className="retire-btn"
+                          disabled={
+                            actionId ===
+                            `retire-${project.id}`
+                          }
+                          onClick={() =>
+                            performAction(
+                              project.id,
+                              "retire",
+                              "Carbon credits retired successfully."
+                            )
+                          }
+                        >
+                          {actionId ===
+                          `retire-${project.id}`
+                            ? "Retiring..."
+                            : "Retire Credits"}
+                        </button>
+
+                      )}
+
+                      <button
+                        className="delete-btn"
+                        disabled={
+                          actionId ===
+                          `delete-${project.id}`
+                        }
+                        onClick={() =>
+                          handleDelete(project.id)
+                        }
+                      >
+                        {actionId ===
+                        `delete-${project.id}`
+                          ? "Deleting..."
+                          : "Delete"}
+                      </button>
+
+                    </div>
+
+                  </div>
+
+                  <span
+                    className={`status ${getStatusClass(
+                      project.status
+                    )}`}
+                  >
+                    {project.status}
+                  </span>
+
+                </div>
+
+              ))}
+
+            </div>
+
+          )}
+
+        </section>
+
+        {/* =================================================
+            MARKETPLACE
+        ================================================= */}
+
+        <section className="project-section">
+
+          <div className="section-header">
+
+            <h2>
+              Carbon Credit Marketplace
+            </h2>
+
+            <button
+              onClick={() =>
+                setShowMarketplace(
+                  !showMarketplace
+                )
+              }
+            >
+              {showMarketplace
+                ? "Hide Marketplace"
+                : "Open Marketplace"}
+            </button>
+
+          </div>
+
+          {showMarketplace && (
+
+            marketplace.length === 0 ? (
+
+              <div className="empty">
+
+                <h3>
+                  No Tokenized Credits Available
+                </h3>
+
+                <p>
+                  Verify a project, issue its carbon
+                  credits, and tokenize them to make
+                  them available here.
+                </p>
+
+              </div>
+
+            ) : (
+
+              <div className="project-list">
+
+                {marketplace.map((item) => (
+
+                  <div
+                    className="project-card"
+                    key={item.tokenId}
+                  >
+
+                    <div className="project-info">
+
+                      <h3>
+                        {item.name}
+                      </h3>
+
+                      <p>
+                        <strong>
+                          Project Type:
+                        </strong>{" "}
+                        {item.type}
+                      </p>
+
+                      <p>
+                        <strong>
+                          Location:
+                        </strong>{" "}
+                        {item.location}
+                      </p>
+
+                      <p>
+                        <strong>
+                          Token ID:
+                        </strong>{" "}
+                        {item.tokenId}
+                      </p>
+
+                      <div className="credit-info">
+
+                        <span>
+                          Total Credits:{" "}
+                          <strong>
+                            {item.totalCredits}
+                          </strong>
+                        </span>
+
+                        <span>
+                          Available:{" "}
+                          <strong>
+                            {item.availableCredits}
+                          </strong>
+                        </span>
+
+                        <span>
+                          Price: ₹
+                          <strong>
+                            {item.pricePerCredit}
+                          </strong>{" "}
+                          / credit
+                        </span>
+
+                        <span>
+                          Market Value: ₹
+                          <strong>
+                            {(
+                              item.availableCredits *
+                              item.pricePerCredit
+                            ).toLocaleString("en-IN")}
+                          </strong>
+                        </span>
+
+                      </div>
+
+                      <div className="project-actions">
+
+                        <button
+                          className="tokenize-btn"
+                          disabled={
+                            actionId ===
+                            `buy-${item.tokenId}`
+                          }
+                          onClick={() =>
+                            handleBuyCredits(
+                              item.tokenId,
+                              item.availableCredits
+                            )
+                          }
+                        >
+                          {actionId ===
+                          `buy-${item.tokenId}`
+                            ? "Processing..."
+                            : "Buy Credits"}
+                        </button>
+
+                      </div>
+
+                    </div>
+
+                    <span className="status tokenized">
+                      Tokenized
+                    </span>
+
+                  </div>
+
+                ))}
+
+              </div>
+
+            )
+
+          )}
+
+        </section>
+
+        {/* =================================================
+            PORTFOLIO
+        ================================================= */}
+
+        <section className="project-section">
+
+          <div className="section-header">
+
+            <h2>
+              My Carbon Portfolio
+            </h2>
+
+            <button
+              onClick={() =>
+                setShowPortfolio(
+                  !showPortfolio
+                )
+              }
+            >
+              {showPortfolio
+                ? "Hide Portfolio"
+                : "Open Portfolio"}
+            </button>
+
+          </div>
+
+          {showPortfolio && (
+
+            <>
+
+              <div className="stats">
+
+                <div className="card">
+
+                  <h3>
+                    Credits Owned
+                  </h3>
+
+                  <p>
+                    {portfolio.totalCredits} tCO₂e
+                  </p>
+
+                </div>
+
+                <div className="card">
+
+                  <h3>
+                    Total Spent
+                  </h3>
+
+                  <p>
+                    ₹
+                    {Number(
+                      portfolio.totalSpent
+                    ).toLocaleString("en-IN")}
+                  </p>
+
+                </div>
+
+              </div>
+
+              <br />
+
+              {portfolio.holdings.length === 0 ? (
+
+                <div className="empty">
+
+                  <p>
+                    You do not own any carbon credits yet.
+                  </p>
+
+                </div>
+
+              ) : (
+
+                <div className="project-list">
+
+                  {portfolio.holdings.map(
+                    (holding) => (
+
+                      <div
+                        className="project-card"
+                        key={holding.id}
+                      >
+
+                        <div className="project-info">
+
+                          <h3>
+                            {holding.name}
+                          </h3>
+
+                          <p>
+                            <strong>
+                              Type:
+                            </strong>{" "}
+                            {holding.type}
+                          </p>
+
+                          <p>
+                            <strong>
+                              Token ID:
+                            </strong>{" "}
+                            {holding.tokenId}
+                          </p>
+
+                          <div className="credit-info">
+
+                            <span>
+                              Credits Owned:{" "}
+                              <strong>
+                                {holding.creditsOwned}
+                              </strong>{" "}
+                              tCO₂e
+                            </span>
+
+                            <span>
+                              Total Spent: ₹
+                              <strong>
+                                {Number(
+                                  holding.totalSpent
+                                ).toLocaleString(
+                                  "en-IN"
+                                )}
+                              </strong>
+                            </span>
+
+                          </div>
+
+                        </div>
+
+                      </div>
+
+                    )
+                  )}
+
+                </div>
+
+              )}
+
+            </>
+
+          )}
+
+        </section>
+
+        {/* =================================================
+            TRADE HISTORY
+        ================================================= */}
+
+        <section className="project-section">
+
+          <div className="section-header">
+
+            <h2>
+              Trading History
+            </h2>
+
+            <button
+              onClick={() =>
+                setShowTrades(
+                  !showTrades
+                )
+              }
+            >
+              {showTrades
+                ? "Hide History"
+                : "Open History"}
+            </button>
+
+          </div>
+
+          {showTrades && (
+
+            trades.length === 0 ? (
+
+              <div className="empty">
+
+                <p>
+                  No trading transactions yet.
+                </p>
+
+              </div>
+
+            ) : (
+
+              <div className="project-list">
+
+                {trades.map((trade) => (
+
+                  <div
+                    className="project-card"
+                    key={trade.id}
+                  >
+
+                    <div className="project-info">
+
+                      <h3>
+                        {trade.projectName}
+                      </h3>
+
+                      <p>
+                        <strong>
+                          Transaction:
+                        </strong>{" "}
+                        {trade.type}
+                      </p>
+
+                      <p>
+                        <strong>
+                          Token ID:
+                        </strong>{" "}
+                        {trade.tokenId}
+                      </p>
+
+                      <div className="credit-info">
+
+                        <span>
+                          Credits:{" "}
+                          <strong>
+                            {trade.credits}
+                          </strong>{" "}
+                          tCO₂e
+                        </span>
+
+                        <span>
+                          Price: ₹
+                          <strong>
+                            {trade.pricePerCredit}
+                          </strong>
+                          /credit
+                        </span>
+
+                        <span>
+                          Total: ₹
+                          <strong>
+                            {Number(
+                              trade.totalAmount
+                            ).toLocaleString(
+                              "en-IN"
+                            )}
+                          </strong>
+                        </span>
+
+                        <span>
+                          {new Date(
+                            trade.createdAt
+                          ).toLocaleString()}
+                        </span>
+
+                      </div>
+
+                    </div>
+
+                  </div>
+
+                ))}
+
+              </div>
+
+            )
+
+          )}
+
+        </section>
+
+      </main>
+
+    </div>
+  );
+}
+
+export default App;

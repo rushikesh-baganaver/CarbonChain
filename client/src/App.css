@@ -1,0 +1,49 @@
+* { box-sizing: border-box; }
+body { margin: 0; font-family: Arial, sans-serif; background: #f4f7f6; color: #17201e; }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+.app { min-height: 100vh; }
+header { text-align: center; background: white; padding: 24px 16px; border-bottom: 1px solid #d9dfdc; }
+header h1 { margin: 0; font-size: 28px; }
+header p { margin: 8px 0 0; color: #65716d; font-size: 13px; }
+main { max-width: 1120px; margin: 28px auto; padding: 0 22px 50px; }
+main > h2 { text-align: center; margin-bottom: 18px; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+.card, .workflow, .project-section { background: white; border: 1px solid #d8dfdc; border-radius: 10px; box-shadow: 0 2px 7px #0000000d; }
+.card { padding: 24px 16px; text-align: center; }
+.card h3 { color: #52605b; font-size: 16px; margin: 0 0 18px; }
+.card p { margin: 0; font-size: 24px; font-weight: 700; }
+.workflow { margin-top: 28px; padding: 24px 30px; }
+.workflow h2 { text-align: center; margin: 0 0 22px; font-size: 22px; }
+.workflow-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.workflow-grid div { background: #eff5f2; padding: 13px 16px; border-radius: 7px; }
+.project-section { margin-top: 28px; padding: 22px 24px; }
+.section-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+.section-header h2 { margin: 0; font-size: 20px; }
+.section-header button, .submit-btn, .verify-btn, .issue-btn, .tokenize-btn, .retire-btn, .delete-btn { border: 0; border-radius: 6px; padding: 10px 14px; color: white; background: #247454; }
+.section-header button:hover, .submit-btn:hover, .verify-btn:hover, .issue-btn:hover, .tokenize-btn:hover, .retire-btn:hover, .delete-btn:hover { opacity: .9; }
+.project-form { border: 1px solid #d8dfdc; background: #f8faf9; border-radius: 8px; padding: 20px; margin-bottom: 22px; }
+.project-form h3 { margin-top: 0; }
+.project-form label { display: block; font-weight: 700; margin: 13px 0 6px; }
+.project-form input, .project-form select, .project-form textarea { width: 100%; padding: 10px; border: 1px solid #cbd5d1; border-radius: 5px; background: white; }
+.project-form textarea { min-height: 90px; resize: vertical; }
+.project-form .submit-btn { margin-top: 16px; }
+.project-list { display: grid; gap: 14px; }
+.project-card { position: relative; border: 1px solid #d6ddda; border-radius: 8px; padding: 20px; background: #fff; }
+.project-info { padding-right: 180px; }
+.project-card h3 { margin: 0 0 14px; font-size: 18px; }
+.project-card p { margin: 8px 0; line-height: 1.4; }
+.status { position: absolute; top: 16px; right: 20px; padding: 7px 12px; border-radius: 20px; font-size: 12px; font-weight: 700; }
+.status.verified { background: #fff3cf; color: #75600e; }
+.status.pending { background: #e9eef0; color: #4c5a56; }
+.credit-info { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 16px; }
+.credit-info span { background: #eef5f2; border-radius: 6px; padding: 8px 10px; font-size: 12px; }
+.project-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.project-actions button:disabled { opacity: .6; cursor: wait; }
+.issue-btn { background: #2369a8; }
+.tokenize-btn { background: #6d4aa1; }
+.retire-btn { background: #a85b26; }
+.delete-btn { background: #247454; }
+.empty { text-align: center; padding: 30px; color: #687570; }
+@media (max-width: 800px) { .stats { grid-template-columns: 1fr 1fr; } .project-info { padding-right: 0; padding-top: 35px; } .status { top: 18px; right: 18px; } }
+@media (max-width: 560px) { .stats, .workflow-grid { grid-template-columns: 1fr; } main { padding: 0 12px 30px; } .section-header { align-items: flex-start; gap: 12px; flex-direction: column; } }

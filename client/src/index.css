@@ -1,0 +1,223 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background: #f5f7f6;
+  color: #17201b;
+}
+
+.app {
+  min-height: 100vh;
+}
+
+header {
+  background: #ffffff;
+  padding: 35px 20px;
+  text-align: center;
+  border-bottom: 1px solid #d9dfdb;
+}
+
+header h1 {
+  margin: 0;
+  font-size: 48px;
+}
+
+header p {
+  margin-top: 10px;
+  font-size: 18px;
+  color: #587064;
+}
+
+main {
+  max-width: 1100px;
+  margin: auto;
+  padding: 30px 20px;
+}
+
+main > h2 {
+  text-align: center;
+  font-size: 28px;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 20px;
+  margin: 25px 0 40px;
+}
+
+.card {
+  background: white;
+  padding: 25px;
+  border-radius: 12px;
+  text-align: center;
+  border: 1px solid #dce4df;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.05);
+}
+
+.card h3 {
+  color: #52685d;
+}
+
+.card p {
+  font-size: 25px;
+  font-weight: bold;
+}
+
+.workflow {
+  background: white;
+  padding: 30px;
+  border-radius: 12px;
+  border: 1px solid #dce4df;
+  margin-bottom: 40px;
+}
+
+.workflow h2 {
+  text-align: center;
+}
+
+.workflow-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 15px;
+  margin-top: 25px;
+}
+
+.workflow-grid div {
+  padding: 18px;
+  background: #f1f6f3;
+  border-radius: 8px;
+}
+
+.project-section {
+  background: white;
+  padding: 30px;
+  border-radius: 12px;
+  border: 1px solid #dce4df;
+}
+
+.section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+button {
+  background: #216e4e;
+  color: white;
+  border: none;
+  padding: 12px 20px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 15px;
+}
+
+button:hover {
+  background: #18573d;
+}
+
+.project-form {
+  margin-top: 25px;
+  padding: 25px;
+  background: #f6f9f7;
+  border-radius: 10px;
+}
+
+.project-form h3 {
+  margin-top: 0;
+}
+
+.project-form label {
+  display: block;
+  margin-top: 15px;
+  margin-bottom: 6px;
+  font-weight: bold;
+}
+
+.project-form input,
+.project-form select,
+.project-form textarea {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #cbd6cf;
+  border-radius: 6px;
+  font-size: 15px;
+  font-family: inherit;
+}
+
+.project-form textarea {
+  min-height: 90px;
+  resize: vertical;
+}
+
+.submit-btn {
+  margin-top: 20px;
+}
+
+.empty {
+  margin-top: 25px;
+  padding: 30px;
+  text-align: center;
+  color: #68776f;
+  border: 1px dashed #b9c7bf;
+  border-radius: 8px;
+}
+
+.project-list {
+  margin-top: 25px;
+  display: grid;
+  gap: 15px;
+}
+
+.project-card {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 20px;
+  border: 1px solid #dce4df;
+  border-radius: 10px;
+}
+
+.project-card h3 {
+  margin-top: 0;
+}
+
+.status {
+  height: fit-content;
+  white-space: nowrap;
+  padding: 8px 12px;
+  border-radius: 20px;
+  background: #fff3cd;
+  color: #765b00;
+  font-size: 13px;
+  font-weight: bold;
+}
+
+@media (max-width: 800px) {
+  .stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .workflow-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 500px) {
+  .stats {
+    grid-template-columns: 1fr;
+  }
+
+  .section-header {
+    flex-direction: column;
+    gap: 15px;
+    align-items: flex-start;
+  }
+
+  .project-card {
+    flex-direction: column;
+  }
+}
