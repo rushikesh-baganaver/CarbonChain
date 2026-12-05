@@ -82,6 +82,16 @@ db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email) WH
 db.prepare("CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(ownerId)").run();
 db.prepare("CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, userId INTEGER NOT NULL, tokenHash TEXT NOT NULL UNIQUE, expiresAt TEXT NOT NULL, createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE)").run();
 db.prepare("CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(tokenHash)").run();
+
+// Recover the first registered account as master admin when an older database
+// predates the first-account role rule and no master admin exists yet.
+const existingMasterAdmin = db.prepare("SELECT id FROM users WHERE role = ? AND email IS NOT NULL LIMIT 1").get("master_admin");
+if (!existingMasterAdmin) {
+  const earliestRegisteredAccount = db.prepare("SELECT id FROM users WHERE email IS NOT NULL ORDER BY id ASC LIMIT 1").get();
+  if (earliestRegisteredAccount) {
+    db.prepare("UPDATE users SET role = ? WHERE id = ?").run("master_admin", earliestRegisteredAccount.id);
+  }
+}
 // Carbon credit tokens
 
 db.prepare(`
