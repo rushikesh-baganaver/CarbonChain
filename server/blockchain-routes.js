@@ -338,7 +338,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
           db.prepare("INSERT INTO retirements (projectId,userId,tokenId,credits,amount,reason,retirementReference,retiredAt,onchainReference,txHash,chainId,blockNumber,logIndex,contractAddress) VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP,?,?,?,?,?,?)")
             .run(request.projectId,request.userId,request.tokenId,request.credits,request.credits,request.reason,p.humanReference,p.onchainReference,txHash,verified.chainId,verified.receipt.blockNumber,ev.logIndex,verified.contractAddress);
           db.prepare("UPDATE projects SET retiredCredits=retiredCredits+? WHERE id=?").run(request.credits,request.projectId);
-          db.prepare("UPDATE retirement_requests SET blockchainStatus='CONFIRMED',retirementTxHash=?,retirementChainId=?,retirementBlockNumber=? WHERE id=?").run(txHash,verified.chainId,verified.receipt.blockNumber,request.id);
+          db.prepare("UPDATE retirement_requests SET status='Completed',blockchainStatus='CONFIRMED',retirementTxHash=?,retirementChainId=?,retirementBlockNumber=? WHERE id=?").run(txHash,verified.chainId,verified.receipt.blockNumber,request.id);
           const totals=db.prepare("SELECT issuedCredits,retiredCredits FROM projects WHERE id=?").get(request.projectId);
           if(Number(totals.issuedCredits)>0&&Number(totals.retiredCredits)>=Number(totals.issuedCredits))db.prepare("UPDATE projects SET status='Retired' WHERE id=?").run(request.projectId);
           updateOp(ev);
