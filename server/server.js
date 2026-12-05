@@ -192,7 +192,7 @@ if (projectCount === 0) {
 
 // One-time ownership migration for accounts that existed before authentication was added.
 // The legacy Demo Buyer row has no email and must never be selected as a real account.
-const firstRegisteredUser = db.prepare("SELECT id FROM users WHERE role = ? AND email IS NOT NULL ORDER BY id ASC LIMIT 1").get("user");
+const firstRegisteredUser = db.prepare("SELECT id FROM users WHERE email IS NOT NULL ORDER BY id ASC LIMIT 1").get();
 if (firstRegisteredUser) {
   db.prepare("UPDATE projects SET ownerId = ? WHERE ownerId IS NULL").run(firstRegisteredUser.id);
   db.prepare("UPDATE portfolio SET userId = ? WHERE userId = 1").run(firstRegisteredUser.id);
