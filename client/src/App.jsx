@@ -694,6 +694,20 @@ function App() {
     } finally { setActionId(null); }
   };
 
+  const checkProjectBlockchainRegistration = async (project) => {
+    try {
+      setActionId("chain-status-" + project.id);
+      const response = await apiFetch(`${API_URL}/projects/${project.id}/blockchain-registration/status`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Could not read the project registration from blockchain.");
+      await refreshData();
+      alert(data.status === "CONFIRMED"
+        ? "Blockchain registration confirmed. On-chain token ID: " + data.tokenId
+        : "The project registration is not yet visible as confirmed on-chain. Check again after the transaction is mined.");
+    } catch (error) { alert(error.message); }
+    finally { setActionId(null); }
+  };
+
   const issueProjectCredits = async (project) => {
     const input = window.prompt("Enter approved credits to issue. Estimated reduction: " + project.carbonReduction + " tCO₂e", String(project.carbonReduction));
     if (input === null) return;
@@ -1605,6 +1619,11 @@ function App() {
                       {project.status === "Pending Verification" && isStaff && !project.blockchainRegistrationTx && (
                         <button className="screen-btn" disabled={actionId === `chain-register-${project.id}`} onClick={() => registerProjectOnChain(project)}>
                           {actionId === `chain-register-${project.id}` ? "Waiting for MetaMask..." : "Register on Blockchain"}
+                        </button>
+                      )}
+                      {project.blockchainRegistrationTx && (
+                        <button className="screen-btn" disabled={actionId === `chain-status-${project.id}`} onClick={() => checkProjectBlockchainRegistration(project)}>
+                          {actionId === `chain-status-${project.id}` ? "Checking chain..." : project.blockchainRegistrationStatus === "CONFIRMED" ? "Refresh Blockchain Record" : "Check Blockchain Confirmation"}
                         </button>
                       )}
 
