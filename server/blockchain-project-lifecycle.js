@@ -72,6 +72,7 @@ async function prepareProjectVerification(db,{actorId,projectId},request=rpcRequ
   if(!assessment||assessment.assessmentStatus!=="READY_FOR_HUMAN_REVIEW") throw new Error("The latest evidence screening record could not be verified.");
   const digest=await request(ctx.rpcUrl,"web3_sha3",["0x"+Buffer.from(JSON.stringify({
     projectId:Number(project.id),projectRef:project.blockchainProjectRef,
+    projectSnapshot:{name:project.name,type:project.type,location:project.location,description:project.description,carbonReduction:project.carbonReduction,evidence:project.evidence},
     assessmentId:assessment.assessmentId,assessmentResponse:JSON.parse(assessment.responseJson),
     reviewerId:Number(actorId),reviewedAt:new Date().toISOString()
   })).toString("hex")]);
@@ -89,6 +90,7 @@ async function prepareCreditIssuance(db,{actorId,projectId,amount},request=rpcRe
   if(!project.blockchainVerificationTx||project.blockchainVerificationStatus!=="CONFIRMED") throw new Error("On-chain human verification must be confirmed before issuing credits.");
   const quantity=String(amount??"").trim();
   if(!/^[1-9]\d*$/.test(quantity)||!Number.isSafeInteger(Number(quantity))) throw new Error("On-chain ERC-1155 issuance currently supports whole-number credits only.");
+  if(Number(quantity)>Number(project.carbonReduction)) throw new Error("Issued credits cannot exceed the project's recorded carbon-reduction estimate.");
   const ctx=await context(db,actorId,"CREDIT_ISSUE",request);
   if(!await hasRole(ctx.wallet.walletAddress,"ISSUER_ROLE",request)) throw new Error("Your wallet does not hold the on-chain ISSUER_ROLE. Ask the Master Admin to synchronize your permission.");
   const onchain=await readProject(ctx.contract,project.blockchainProjectRef,request);
