@@ -755,7 +755,7 @@ function App() {
     if (input === null) return;
     const pricePerCredit = Number(input);
     if (!Number.isFinite(pricePerCredit) || pricePerCredit <= 0) return alert("Enter a valid price greater than zero.");
-    await performAction(project.id, "tokenize", "Credits tokenized and listed at the admin-set price.", { pricePerCredit });
+    await performAction(project.id, "tokenize", "A simulated marketplace listing was created. This does not transfer ERC-1155 tokens on-chain.", { pricePerCredit });
   };
 
   const updateCreditPrice = async (item) => {
@@ -970,7 +970,7 @@ function App() {
         <header>
           <h1>CarbonChain</h1>
           <p>
-            Carbon-credit management prototype with simulated issuance and trading
+            On-chain project registration, verification and issuance with a simulated marketplace
           </p>
         </header>
 
@@ -1020,7 +1020,7 @@ function App() {
         <h1>CarbonChain</h1>
 
         <p>
-          Carbon-credit management prototype with simulated issuance and trading
+          On-chain project registration, verification and issuance with a simulated marketplace
         </p>
         <div className="demo-user-control">
           <span>Signed in as <strong>{currentUser.username}</strong> ({currentUser.role.replaceAll("_", " ")})</span>
@@ -1731,7 +1731,7 @@ function App() {
                           {actionId ===
                           `tokenize-${project.id}`
                             ? "Tokenizing..."
-                            : "Tokenize Credits"}
+                            : "Create Marketplace Listing (Simulated)"}
                         </button>
 
                       )}
