@@ -1627,6 +1627,16 @@ function App() {
 
                     </div>
 
+                    {(project.blockchainRegistrationStatus || project.blockchainVerificationStatus || project.blockchainIssuanceStatus) && (
+                      <div className="oracle-result">
+                        <strong>Blockchain lifecycle:</strong>
+                        {project.blockchainRegistrationStatus && <small>Registration: {project.blockchainRegistrationStatus.replaceAll("_"," ")}</small>}
+                        {project.blockchainVerificationStatus && <small>Human verification: {project.blockchainVerificationStatus.replaceAll("_"," ")}</small>}
+                        {project.blockchainIssuanceStatus && <small>Credit issuance: {project.blockchainIssuanceStatus.replaceAll("_"," ")}</small>}
+                        {project.blockchainTokenId && <small>On-chain token ID: {project.blockchainTokenId}</small>}
+                      </div>
+                    )}
+
                     {project.oracleAssessmentStatus && (
                       <div className="oracle-result">
                         <strong>Python screening:</strong>{" "}
