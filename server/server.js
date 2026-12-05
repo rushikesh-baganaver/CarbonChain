@@ -876,12 +876,13 @@ app.delete("/api/projects/:id", requireAuth, (req, res) => {
         (SELECT COUNT(*) FROM trades t JOIN carbon_credits c ON c.tokenId = t.tokenId WHERE c.projectId = ?) AS tradeCount,
         (SELECT COUNT(*) FROM retirements WHERE projectId = ?) AS retirementCount,
         (SELECT COUNT(*) FROM portfolio pf JOIN carbon_credits c ON c.tokenId = pf.tokenId WHERE c.projectId = ?) AS portfolioCount,
-        (SELECT COUNT(*) FROM oracle_assessments WHERE projectId = ?) AS assessmentCount
-    `).get(id, id, id, id);
+        (SELECT COUNT(*) FROM oracle_assessments WHERE projectId = ?) AS assessmentCount,
+        (SELECT COUNT(*) FROM retirement_requests WHERE projectId = ?) AS retirementRequestCount
+    `).get(id, id, id, id, id);
 
-    if (history.tradeCount > 0 || history.retirementCount > 0 || history.portfolioCount > 0 || history.assessmentCount > 0) {
+    if (history.tradeCount > 0 || history.retirementCount > 0 || history.portfolioCount > 0 || history.assessmentCount > 0 || history.retirementRequestCount > 0) {
       return res.status(409).json({
-        message: "This project cannot be deleted because it has transaction, portfolio, retirement, or evidence-screening history.",
+        message: "This project cannot be deleted because it has transaction, portfolio, retirement, retirement-request, or evidence-screening history.",
         history
       });
     }
