@@ -16,11 +16,12 @@ The project explores a workflow for managing environmental projects and the carb
 1. Register an environmental project and describe its evidence.
 2. Review and verify the project.
 3. Issue a simulated quantity of carbon credits.
-4. Tokenize the issued credits in the local database.
-5. Make available credits visible in the marketplace.
-6. Let buyers purchase credits.
-7. Let a buyer retire only the credits held in their own demo portfolio.
-8. Keep a retirement record for traceability.
+4. An administrator tokenizes the issued credits and sets the initial price per credit.
+5. Make tokenized, available credits visible in the marketplace.
+6. Let registered buyers purchase credits at the current administrator-set price.
+7. Let a buyer submit a retirement request for credits in their portfolio.
+8. An administrator approves or rejects the request; approval executes retirement and removes the credits from circulation.
+9. Keep permanent retirement and administrative audit records for traceability.
 
 Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂e)**.
 
@@ -38,22 +39,26 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 - Carbon-credit marketplace and personal buyer portfolio for normal users.
 - Staff project-review queue with submitter details, platform portfolio overview, and platform-wide trade and retirement ledgers.
 - Master-administrator-only registered-account management and admin promotion/demotion.
-- Buyer-owned credit retirement action.
+- Buyer-submitted retirement requests and an admin review queue for approval or rejection.
 - Retirement history view with permanent reference IDs and dates.
+- Admin-set initial and updated credit prices, with a price-change audit history.
+- Admin-controlled credit issuance quantity and tokenization.
 
 ### Backend
 - Node.js and Express REST API.
 - SQLite database using `better-sqlite3`.
 - Account registration, login, current-session, and logout routes.
-- User-owned project registration, editing, Python Oracle screening, reviewer approval, issuance, and owner tokenization routes.
+- User-owned project registration and pending edits; staff project edits with audit logging; Python Oracle screening; reviewer approval; admin-controlled issuance and tokenization.
 - Stored Oracle assessment history and latest assessment status on each project.
-- Marketplace listing and simulated purchase transactions.
+- Marketplace listing, administrator-controlled pricing, and simulated purchase transactions.
+- Retirement request submission, admin approval/rejection, and permanent retirement execution.
+- Administrative project-edit and credit-price audit logs.
 - Password hashes created with Node.js scrypt and expiring, hashed session tokens.
 - Role checks for reviewer/admin-only evidence screening, approval, and issuance.
 - User-scoped project, portfolio, trade-history, and retirement-history access for normal users.
 - Platform-wide project, statistics, portfolio, trade-history, and retirement-ledger views for staff; registered-account management remains master-administrator-only.
-- Buyer-owned credit retirement.
-- Retirement ledger with unique retirement references.
+- Retirement can only be executed by an administrator after a buyer submits a request.
+- Retirement ledger with unique retirement references and admin review records.
 - Project deletion checks that reject deletion when transaction, portfolio, retirement, or evidence-screening history exists.
 - Database migrations for selected columns from earlier versions.
 
@@ -204,13 +209,18 @@ Keep both terminals running while using the application.
 | GET | `/api/projects/:id/assessments` | Retrieve stored screening history for a project |
 | PUT | `/api/projects/:id/verify` | Reviewer/admin approval after a passing screening |
 | PUT | `/api/projects/:id/issue` | Reviewer/admin issuance of simulated credits for a verified project |
-| PUT | `/api/projects/:id/tokenize` | Create a local token record for the project owner |
+| PUT | `/api/projects/:id/tokenize` | Admin tokenization with required initial price per credit |
+| PATCH | `/api/credits/:tokenId/price` | Change a credit price (admin/reviewer/master administrator only) |
+| GET | `/api/credits/:tokenId/price-history` | View the recorded price-change history |
+| GET | `/api/retirement-requests` | List the signed-in user's requests or all requests for staff |
+| POST | `/api/retirement-requests` | Submit a buyer retirement request |
+| PATCH | `/api/retirement-requests/:id/review` | Approve and execute or reject a retirement request (staff only) |
 | GET | `/api/stats` | Retrieve dashboard statistics |
 | GET | `/api/marketplace` | List token records with available credits |
 | POST | `/api/marketplace/buy` | Purchase available credits for the signed-in user |
 | GET | `/api/portfolio` | Retrieve the signed-in user's holdings |
 | GET | `/api/trades` | Retrieve the signed-in user's trade history |
-| POST | `/api/portfolio/retire` | Retire credits owned by the signed-in user |
+| POST | `/api/portfolio/retire` | Disabled; direct retirement is rejected in favour of admin-reviewed requests |
 | GET | `/api/retirements` | Retrieve the signed-in user's retirement records |
 | DELETE | `/api/projects/:id` | Delete a project only when it has no protected history |
 
