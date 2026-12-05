@@ -64,7 +64,7 @@ test("recovers an address through the EVM ecrecover precompile", async () => {
   assert.deepEqual(calls.map(call => call.method), ["eth_chainId", "web3_sha3", "eth_call"]);
   assert.equal(calls[2].params[0].to, "0x0000000000000000000000000000000000000001");
   assert.equal(calls[2].params[0].data.length, 2 + 64 * 4);
-  assert.equal(calls[2].params[0].data.slice(2 + 64, 2 + 128), "0".repeat(63) + "1b");
+  assert.equal(calls[2].params[0].data.slice(2 + 64, 2 + 128), "0".repeat(62) + "1b");
 });
 
 test("rejects malformed, high-s and unsupported signatures before RPC", async () => {
@@ -73,7 +73,7 @@ test("rejects malformed, high-s and unsupported signatures before RPC", async ()
   await assert.rejects(recoverPersonalSignAddress("message", "0x1234", 31337), /65-byte/);
   const highS = "0x" + "0".repeat(63) + "1" + "f".repeat(64) + "1b";
   await assert.rejects(recoverPersonalSignAddress("message", highS, 31337), /non-canonical/);
-  const badV = "0x" + "0".repeat(63) + "1" + "0".repeat(63) + "1" + "00";
+  const badV = "0x" + "0".repeat(63) + "1" + "0".repeat(63) + "1" + "02";
   await assert.rejects(recoverPersonalSignAddress("message", badV, 31337), /recovery value/);
   assert.equal(called, false);
 });
