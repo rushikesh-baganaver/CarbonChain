@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "delete-nikhil-account": "node delete-nikhil-account.js"
+    "delete-nikhil-account": "node delete-nikhil-account.js",
+    "test": "node --test test/*.test.js"
   },
   "keywords": [],
   "author": "",
