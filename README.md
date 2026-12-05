@@ -154,6 +154,16 @@ uvicorn main:app --reload --host 127.0.0.1 --port 8000
 
 Keep this terminal running. The Express backend calls the Oracle at `http://127.0.0.1:8000` by default. You can override this with the `ORACLE_URL` environment variable.
 
+### Remove the temporary Nikhil account (existing local database only)
+
+If the local database contains the temporary registered account named `Nikhil`, stop the backend and run this once from the `server` directory:
+
+```bash
+npm run delete-nikhil-account
+```
+
+The script displays the matching account and requires the exact confirmation `DELETE NIKHIL`. It deletes that account and its sessions, while preserving its projects and buyer history for transfer to the first remaining or newly registered account. It refuses to delete a master administrator and aborts if the matching account is ambiguous. Back up `server/carbonchain.db` before running it. If other registered accounts remain, the earliest one becomes the master administrator; if none remain, the next account registered becomes the master administrator.
+
 ### Start the frontend
 
 Open another terminal in the project folder:
@@ -181,6 +191,8 @@ Keep both terminals running while using the application.
 | POST | `/api/auth/login` | Log in and create a session |
 | GET | `/api/auth/me` | Retrieve the current signed-in account |
 | POST | `/api/auth/logout` | Revoke the current session |
+| GET | `/api/admin/users` | List registered accounts (master administrator only) |
+| PATCH | `/api/admin/users/:id/role` | Promote a user to admin or demote an admin to user (master administrator only) |
 | GET | `/api/admin/users` | List registered accounts (master administrator only) |
 | PATCH | `/api/admin/users/:id/role` | Promote a user to admin or demote an admin to user (master administrator only) |
 | GET | `/api/projects` | List projects owned by the signed-in user (reviewers/admins can view all) |
