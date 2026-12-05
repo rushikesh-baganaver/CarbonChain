@@ -30,6 +30,29 @@ describe("CarbonCreditToken", function () {
     expect(await token.hasRole(await token.DEFAULT_ADMIN_ROLE(), registrar.address)).to.equal(false);
   });
 
+  it("allows only the Master Admin root to pause and unpause token operations", async function () {
+    const { token, admin, registrar, seller } = await deployFixture();
+    await expect(token.connect(registrar).pause()).to.be.reverted;
+    await token.connect(admin).pause();
+    expect(await token.paused()).to.equal(true);
+    await expect(token.connect(registrar).registerProject(projectRef, metadataURI)).to.be.reverted;
+    await token.connect(admin).unpause();
+    expect(await token.paused()).to.equal(false);
+    await token.connect(registrar).registerProject(projectRef, metadataURI);
+    expect((await token.getProject(projectRef)).registered).to.equal(true);
+    await expect(token.connect(seller).unpause()).to.be.reverted;
+  });
+
+  it("lets only Master Admin grant and revoke delegated operational roles", async function () {
+    const { token, admin, registrar, seller } = await deployFixture();
+    const verifierRole = await token.VERIFIER_ROLE();
+    await expect(token.connect(registrar).grantRole(verifierRole, seller.address)).to.be.reverted;
+    await token.connect(admin).grantRole(verifierRole, seller.address);
+    expect(await token.hasRole(verifierRole, seller.address)).to.equal(true);
+    await token.connect(admin).revokeRole(verifierRole, seller.address);
+    expect(await token.hasRole(verifierRole, seller.address)).to.equal(false);
+  });
+
   it("registers a project and assigns a unique token ID", async function () {
     const { token, registrar } = await deployFixture();
     await expect(token.connect(registrar).registerProject(projectRef, metadataURI))
