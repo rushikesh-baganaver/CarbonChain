@@ -227,6 +227,7 @@ Keep both terminals running while using the application.
 | DELETE | `/api/projects/:id` | Users delete their own projects without protected history; admins/master admin cancel any project with portfolio reversals, notifications, and audit history |
 | GET | `/api/notifications` | Retrieve the signed-in account's notifications |
 | PATCH | `/api/notifications/:id/read` | Mark one of the signed-in account's notifications as read |
+| GET | `/api/admin/project-cancellations` | View the project cancellation audit (admin/master administrator only) |
 
 ### Example authenticated retirement request body
 
