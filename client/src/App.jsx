@@ -45,6 +45,12 @@ function App() {
   const [usersLoading, setUsersLoading] = useState(false);
   const [adminPortfolio, setAdminPortfolio] = useState({ holdings: [], totalCredits: 0, totalSpent: 0, accountCount: 0 });
   const [adminPortfolioLoading, setAdminPortfolioLoading] = useState(false);
+  const [databaseOverview, setDatabaseOverview] = useState(null);
+  const [databaseSelection, setDatabaseSelection] = useState([]);
+  const [databasePreview, setDatabasePreview] = useState(null);
+  const [databaseLoading, setDatabaseLoading] = useState(false);
+  const [databaseConfirmation, setDatabaseConfirmation] = useState("");
+  const [databaseResult, setDatabaseResult] = useState(null);
 
   const [showForm, setShowForm] = useState(false);
   const [showMarketplace, setShowMarketplace] = useState(true);
@@ -278,6 +284,43 @@ function App() {
     }
   };
 
+
+  const fetchDatabaseOverview = async () => {
+    try {
+      setDatabaseLoading(true);
+      const response = await apiFetch(API_URL + "/master-admin/database/overview");
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Unable to load database overview.");
+      setDatabaseOverview(data);
+    } catch(error) { alert(error.message); }
+    finally { setDatabaseLoading(false); }
+  };
+  const toggleDatabaseCategory = (key) => {
+    setDatabaseSelection(current => current.includes(key) ? current.filter(item=>item!==key) : [...current,key]);
+    setDatabasePreview(null); setDatabaseResult(null);
+  };
+  const previewDatabaseCleanup = async () => {
+    try {
+      setDatabaseLoading(true);
+      const response=await apiFetch(API_URL+"/master-admin/database/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({categories:databaseSelection})});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(data.message||"Unable to preview cleanup.");
+      setDatabasePreview(data);setDatabaseResult(null);
+    }catch(error){alert(error.message);}finally{setDatabaseLoading(false);}
+  };
+  const runDatabaseCleanup = async () => {
+    if(databaseConfirmation!=="DELETE SELECTED DATA")return alert("Type the exact confirmation phrase.");
+    if(!window.confirm("This permanently deletes the selected records from the local CarbonChain database. A backup will be created first. Continue?"))return;
+    try{
+      setDatabaseLoading(true);
+      const response=await apiFetch(API_URL+"/master-admin/database/cleanup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({categories:databaseSelection,confirmation:databaseConfirmation})});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(data.message||"Database cleanup failed.");
+      setDatabaseResult(data);setDatabasePreview(null);setDatabaseConfirmation("");
+      await fetchDatabaseOverview();await refreshData();await fetchManagedUsers();
+    }catch(error){alert(error.message);}finally{setDatabaseLoading(false);}
+  };
+
   const changeUserRole = async (user, role) => {
     const action = role === "admin" ? "grant administrator access to" : "remove administrator access from";
     if (!window.confirm(`Are you sure you want to ${action} ${user.username}?`)) return;
@@ -317,6 +360,10 @@ function App() {
     if (currentUser?.role === "master_admin") fetchManagedUsers();
     else setManagedUsers([]);
   }, [currentUser?.id, currentUser?.role]);
+
+  useEffect(() => {
+    if (currentUser?.role === "master_admin" && currentPage === "accounts") fetchDatabaseOverview();
+  }, [currentUser?.id, currentUser?.role, currentPage]);
 
   useEffect(() => {
     if (["admin", "master_admin"].includes(currentUser?.role)) fetchAdminPortfolio();
@@ -877,6 +924,64 @@ function App() {
                   </div>
                 ))}
                 {managedUsers.length === 0 && <p>No registered accounts found.</p>}
+              </div>
+            )}
+          </section>
+        )}
+
+
+        {currentPage === "accounts" && isMasterAdmin && (
+          <section className="project-section database-control-section">
+            <div className="section-header">
+              <div><h2>Database Control Centre</h2><p className="section-note">Destructive maintenance tools for the local SQLite database. Application source code is never deleted.</p></div>
+              <button type="button" onClick={fetchDatabaseOverview} disabled={databaseLoading}>{databaseLoading ? "Refreshing..." : "Refresh Database"}</button>
+            </div>
+            <div className="stats database-count-grid">
+              {databaseOverview && Object.entries(databaseOverview.counts).filter(([key])=>key!=="data_reset_audit").map(([key,value])=>(
+                <div className="card" key={key}><h3>{key.replace(/_/g," ")}</h3><p>{Number(value).toLocaleString("en-IN")}</p></div>
+              ))}
+            </div>
+            <div className="database-warning">
+              <strong>Safety first</strong>
+              <p>Every cleanup creates a timestamped SQLite backup before deleting anything. Deletion runs in a database transaction. If it fails, the database changes are rolled back.</p>
+              <p><strong>Projects, credits and evidence</strong> is a linked cleanup bundle. It also removes associated trades, portfolios, retirements, assessments, price history and project audit records to avoid broken references.</p>
+            </div>
+            <h3>Select data to clear</h3>
+            <div className="database-category-list">
+              {(databaseOverview?.categories||[]).map(category=>(
+                <label className="database-category" key={category.key}>
+                  <input type="checkbox" checked={databaseSelection.includes(category.key)} onChange={()=>toggleDatabaseCategory(category.key)}/>
+                  <span><strong>{category.label}</strong><small>{category.description}</small></span>
+                </label>
+              ))}
+            </div>
+            <div className="project-actions">
+              <button type="button" onClick={previewDatabaseCleanup} disabled={databaseLoading||databaseSelection.length===0}>Preview selected cleanup</button>
+              <button type="button" onClick={()=>{setDatabaseSelection(["projectData","trading","retirements","notifications","audit","assessments","priceHistory"]);setDatabasePreview(null);setDatabaseResult(null);}}>Development reset (keep all accounts)</button>
+              <button type="button" onClick={()=>{setDatabaseSelection(["projectData","trading","retirements","notifications","audit","assessments","priceHistory","otherAccounts"]);setDatabasePreview(null);setDatabaseResult(null);}}>Reset project data and other accounts</button>
+            </div>
+            {databasePreview&&(
+              <div className="database-preview">
+                <h3>Cleanup preview</h3>
+                <p><strong>{databasePreview.totalRows.toLocaleString("en-IN")} rows</strong> will be deleted across these tables:</p>
+                <ul>{Object.entries(databasePreview.counts).map(([table,count])=><li key={table}>{table.replace(/_/g," ")}: <strong>{Number(count).toLocaleString("en-IN")}</strong></li>)}</ul>
+                <p>Review the counts carefully before continuing.</p>
+                <label>Type <strong>DELETE SELECTED DATA</strong> to confirm</label>
+                <input value={databaseConfirmation} onChange={event=>setDatabaseConfirmation(event.target.value)} placeholder="DELETE SELECTED DATA"/>
+                <button type="button" className="delete-btn" disabled={databaseLoading||databaseConfirmation!=="DELETE SELECTED DATA"} onClick={runDatabaseCleanup}>{databaseLoading?"Clearing...":"Permanently clear selected data"}</button>
+              </div>
+            )}
+            {databaseResult&&(
+              <div className="database-result">
+                <h3>Cleanup completed</h3><p>{databaseResult.message}</p>
+                <p><strong>Backup created:</strong> {databaseResult.backupFile}</p>
+                <ul>{Object.entries(databaseResult.deletedCounts).map(([table,count])=><li key={table}>{table.replace(/_/g," ")}: {Number(count).toLocaleString("en-IN")} deleted</li>)}</ul>
+                <button type="button" onClick={async()=>{const response=await apiFetch(API_URL+"/master-admin/database/backups/"+encodeURIComponent(databaseResult.backupFile));if(!response.ok)return alert("Unable to download backup.");const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download=databaseResult.backupFile;link.click();URL.revokeObjectURL(url);}}>Download database backup</button>
+              </div>
+            )}
+            {databaseOverview?.backups?.length>0&&(
+              <div className="database-backups"><h3>Recent backups</h3><p>Backups are stored in server/backups. Download one before performing a manual restore.</p>
+                {databaseOverview.backups.map(name=><div className="admin-user-row" key={name}><span>{name}</span><button type="button" onClick={async()=>{const response=await apiFetch(API_URL+"/master-admin/database/backups/"+encodeURIComponent(name));if(!response.ok)return alert("Unable to download backup.");const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download=name;link.click();URL.revokeObjectURL(url);}}>Download</button></div>)}
               </div>
             )}
           </section>
