@@ -29,6 +29,7 @@ cd blockchain
 npm install
 npm test
 npm run compile
+npm run demo
 ```
 
 Run a local JSON-RPC development node in a separate terminal:
