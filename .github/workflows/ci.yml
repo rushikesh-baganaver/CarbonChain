@@ -25,6 +25,25 @@ jobs:
         working-directory: oracle
         run: python -m unittest -v
 
+  blockchain-contract-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install blockchain dependencies
+        working-directory: blockchain
+        run: npm install
+      - name: Compile Solidity contracts
+        working-directory: blockchain
+        run: npm run compile
+      - name: Run contract governance and lifecycle tests
+        working-directory: blockchain
+        run: npm test
+
   application-checks:
     runs-on: ubuntu-latest
     steps:
