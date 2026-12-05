@@ -1,12 +1,6 @@
 const crypto = require("node:crypto");
 const { rpcRequest } = require("./blockchain-project-registration");
 
-const SELECTORS = {
-  getProject: "0x",
-  recordProjectVerification: "0x",
-  issueCredits: "0x",
-  issuanceReferenceUsed: "0x"
-};
 function word(value) {
   const raw = String(value || "").replace(/^0x/i,"").toLowerCase();
   if (!/^[a-f0-9]{1,64}$/.test(raw)) throw new TypeError("Invalid ABI word.");
