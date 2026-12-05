@@ -115,7 +115,7 @@ This endpoint is deliberately a **preparation-only** step. It verifies the persi
 
 Current role mapping:
 - `PROJECT_REGISTER` → `PROJECT_REGISTRAR_ROLE`
-- `PROJECT_VERIFY` and `PROJECT_DEACTIVATE` → `VERIFIER_ROLE`
+- `PROJECT_VERIFY` and `PROJECT_DEACTIVATE` → shared `VERIFIER_ROLE`. Because the contract role permits both verification and deactivation, the preparation endpoint requires both application delegations to be active before granting it and both to be revoked before removing it.
 - `CREDIT_ISSUE` → `ISSUER_ROLE`
 - `CREDIT_TRANSFER` and `CREDIT_RETIRE` are holder actions, not assignable Solidity roles.
 - `CONTRACT_PAUSE` and `CONTRACT_UNPAUSE` remain reserved for the on-chain root and cannot be delegated.
