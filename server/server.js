@@ -2,6 +2,8 @@ const express = require("express");
 const cors = require("cors");
 const Database = require("better-sqlite3");
 const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
 require("dotenv").config();
 
 const app = express();
@@ -262,6 +264,7 @@ db.prepare(`
   )
 `).run();
 db.prepare("CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(userId, isRead, id DESC)").run();
+db.prepare("CREATE TABLE IF NOT EXISTS data_reset_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, performedBy INTEGER NOT NULL, mode TEXT NOT NULL, deletedCountsJson TEXT NOT NULL, backupFile TEXT NOT NULL, performedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(performedBy) REFERENCES users(id))").run();
 
 
 // Demo data is opt-in. A normal startup, including after a reset, stays empty.
@@ -1081,6 +1084,26 @@ app.get("/api/admin/project-cancellations", requireAuth, requireRole("admin","ma
 
 // NOTE: The unsafe project-wide retirement endpoint has deliberately been removed.
 // Use POST /api/portfolio/retire to retire only the signed-in buyer's holdings.
+
+
+// MASTER ADMIN DATABASE CONTROL CENTRE
+const DATABASE_BACKUP_DIR = path.join(__dirname, "backups");
+const RESET_CATEGORIES = {
+  projectData:{label:"Projects, credits and evidence",tables:["retirement_requests","retirements","project_admin_audit","project_cancellation_audit","oracle_assessments","credit_price_history","trades","portfolio","carbon_credits","projects"],description:"Removes projects and all linked credits, holdings, trades, retirement records, assessments, price history and project audit history."},
+  trading:{label:"Trading and portfolios",tables:["trades","portfolio"],description:"Clears transaction history and current portfolio balances. Projects and issued credits remain."},
+  retirements:{label:"Retirement requests and records",tables:["retirement_requests","retirements"],description:"Clears pending requests and completed retirement history."},
+  notifications:{label:"Notifications",tables:["notifications"],description:"Clears in-app notifications for all accounts."},
+  audit:{label:"Project audit logs",tables:["project_admin_audit","project_cancellation_audit"],description:"Clears project edit and cancellation audit history."},
+  assessments:{label:"Oracle assessments",tables:["oracle_assessments"],description:"Clears preliminary evidence-screening results."},
+  priceHistory:{label:"Credit price history",tables:["credit_price_history"],description:"Clears credit price-change history."},
+  otherAccounts:{label:"Other user accounts",tables:["sessions","retirement_requests","retirements","credit_price_history","project_admin_audit","project_cancellation_audit","notifications","trades","portfolio"],description:"Deletes all registered accounts except the current Master Admin, logs out other users and removes their personal activity. Projects and credits remain, with project ownership cleared."}
+};
+function countResetTables(names){const out={};for(const name of [...new Set(names)])out[name]=db.prepare('SELECT COUNT(*) AS count FROM "'+name+'"').get().count;return out;}
+function expandResetCategories(selected){const names=new Set();for(const key of selected){if(!RESET_CATEGORIES[key])throw new Error("Unknown cleanup category: "+key);RESET_CATEGORIES[key].tables.forEach(name=>names.add(name));}return [...names];}
+app.get("/api/master-admin/database/overview",requireAuth,requireRole("master_admin"),(req,res)=>{try{const tables=["users","projects","carbon_credits","portfolio","trades","retirement_requests","retirements","notifications","oracle_assessments","project_admin_audit","project_cancellation_audit","credit_price_history","sessions","data_reset_audit"];const counts=countResetTables(tables);const backups=fs.existsSync(DATABASE_BACKUP_DIR)?fs.readdirSync(DATABASE_BACKUP_DIR).filter(n=>/^carbonchain-.*\\.db$/.test(n)).sort().reverse().slice(0,20):[];res.json({counts,categories:Object.entries(RESET_CATEGORIES).map(([key,value])=>({key,label:value.label,description:value.description})),backups});}catch(error){return errorResponse(res,error,"Failed to read database overview.");}});
+app.post("/api/master-admin/database/preview",requireAuth,requireRole("master_admin"),(req,res)=>{try{const selected=Array.isArray(req.body.categories)?req.body.categories:[];if(!selected.length)return res.status(400).json({message:"Select at least one data category."});const counts=countResetTables(expandResetCategories(selected));res.json({selected,counts,totalRows:Object.values(counts).reduce((sum,value)=>sum+Number(value||0),0)});}catch(error){res.status(400).json({message:error.message});}});
+app.post("/api/master-admin/database/cleanup",requireAuth,requireRole("master_admin"),async(req,res)=>{try{const selected=Array.isArray(req.body.categories)?req.body.categories:[];if(!selected.length)return res.status(400).json({message:"Select at least one data category."});if(String(req.body.confirmation||"")!=="DELETE SELECTED DATA")return res.status(400).json({message:"Confirmation phrase does not match."});const tables=expandResetCategories(selected);fs.mkdirSync(DATABASE_BACKUP_DIR,{recursive:true});const backupFile="carbonchain-"+new Date().toISOString().replace(/[:.]/g,"-")+".db";await db.backup(path.join(DATABASE_BACKUP_DIR,backupFile));const result=db.transaction(()=>{const before=countResetTables(tables);const order=["sessions","retirement_requests","retirements","project_admin_audit","project_cancellation_audit","oracle_assessments","credit_price_history","notifications","trades","portfolio","carbon_credits","projects"];for(const table of order)if(tables.includes(table)){if(table==="sessions"&&selected.includes("otherAccounts"))db.prepare("DELETE FROM sessions WHERE userId<>?").run(req.user.id);else db.prepare('DELETE FROM "'+table+'"').run();}if(selected.includes("otherAccounts")){db.prepare("UPDATE projects SET ownerId=NULL WHERE ownerId<>? OR ownerId IS NULL").run(req.user.id);db.prepare("DELETE FROM users WHERE id<>? AND email IS NOT NULL").run(req.user.id);}const sequenceTables=tables.filter(name=>["trades","portfolio","retirement_requests","retirements","notifications","oracle_assessments","project_admin_audit","project_cancellation_audit","credit_price_history","carbon_credits","projects"].includes(name));if(sequenceTables.length)db.prepare("DELETE FROM sqlite_sequence WHERE name IN ("+sequenceTables.map(()=>"?").join(",")+")").run(...sequenceTables);const after=countResetTables(tables);db.prepare("INSERT INTO data_reset_audit (performedBy,mode,deletedCountsJson,backupFile) VALUES (?,?,?,?)").run(req.user.id,selected.join(","),JSON.stringify(before),backupFile);return{before,after};})();res.json({message:"Selected database data was cleared successfully. Application code and database structure were not changed.",backupFile,deletedCounts:result.before,remainingCounts:result.after});}catch(error){console.error("Database cleanup failed:",error);return errorResponse(res,error,"Database cleanup failed. The database transaction was rolled back.");}});
+app.get("/api/master-admin/database/backups/:name",requireAuth,requireRole("master_admin"),(req,res)=>{const name=path.basename(String(req.params.name||""));if(name!==req.params.name||!/^carbonchain-.*\\.db$/.test(name))return res.status(400).json({message:"Invalid backup filename."});const backupPath=path.join(DATABASE_BACKUP_DIR,name);if(!fs.existsSync(backupPath))return res.status(404).json({message:"Backup not found."});res.download(backupPath,name);});
 
 // ======================================================
 // START SERVER
