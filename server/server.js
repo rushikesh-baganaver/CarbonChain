@@ -8,7 +8,7 @@ require("dotenv").config();
 const { getBlockchainStatus } = require("./blockchain");
 const { prepareContractRoleChange, verifySubmittedRoleTransaction } = require("./blockchain-role-sync");
 const { prepareProjectRegistration, verifyProjectRegistrationTransaction } = require("./blockchain-project-registration");
-const { prepareProjectVerification, prepareCreditIssuance, verifyLifecycleTransaction, confirmLifecycleTransaction } = require("./blockchain-project-lifecycle");
+const { prepareProjectVerification, prepareCreditIssuance, verifyLifecycleTransaction, confirmLifecycleTransaction, markLifecycleTransactionFailed } = require("./blockchain-project-lifecycle");
 const { createBlockchainTransactionTable, createTransactionIntent, transitionTransaction, listBlockchainTransactions } = require("./blockchain-transactions");
 const { reconcileSubmittedTransactions } = require("./blockchain-reconciliation");
 const {
@@ -582,7 +582,7 @@ app.post("/api/master-admin/blockchain/role-sync/submitted", requireAuth, requir
 
 app.post("/api/master-admin/blockchain/reconcile", requireAuth, requireMasterAdminRoot, async (req, res) => {
   try {
-    const summary = await reconcileSubmittedTransactions(db, { minConfirmations: req.body.minConfirmations, onConfirmed: async (database, transaction, receipt) => { if (["PROJECT_VERIFICATION","CREDIT_ISSUANCE"].includes(transaction.operation)) await confirmLifecycleTransaction(database, transaction, receipt); } });
+    const summary = await reconcileSubmittedTransactions(db, { minConfirmations: req.body.minConfirmations, onConfirmed: async (database, transaction, receipt) => { if (["PROJECT_VERIFICATION","CREDIT_ISSUANCE"].includes(transaction.operation)) await confirmLifecycleTransaction(database, transaction, receipt); }, onFailed: (database, transaction) => markLifecycleTransactionFailed(database, transaction) });
     return res.json({ message: "Submitted blockchain transactions were checked against on-chain receipts.", summary });
   } catch (error) {
     return res.status(503).json({ message: error.message });
