@@ -364,9 +364,14 @@ app.put("/api/projects/:id", requireAuth, (req, res) => {
 });
 app.get("/api/projects", requireAuth, (req, res) => {
   try {
-    const projects = ["reviewer", "admin", "master_admin"].includes(req.user.role)
-      ? db.prepare("SELECT * FROM projects ORDER BY id ASC").all()
-      : db.prepare("SELECT * FROM projects WHERE ownerId = ? ORDER BY id ASC").all(req.user.id);
+    const canViewAll = ["reviewer", "admin", "master_admin"].includes(req.user.role);
+    const projects = db.prepare(`
+      SELECT p.*,u.username AS ownerUsername,u.email AS ownerEmail
+      FROM projects p
+      LEFT JOIN users u ON u.id = p.ownerId
+      ${canViewAll ? "" : "WHERE p.ownerId = ?"}
+      ORDER BY p.id ASC
+    `).all(...(canViewAll ? [] : [req.user.id]));
     res.json(projects);
   } catch (error) {
     return errorResponse(res, error, "Failed to fetch projects.");
@@ -660,7 +665,7 @@ app.get("/api/portfolio", requireAuth, (req, res) => {
   }
 });
 
-app.get("/api/admin/portfolio", requireAuth, requireRole("admin", "master_admin"), (req, res) => {
+app.get("/api/admin/portfolio", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => {
   try {
     const holdings = db.prepare(`
       SELECT pf.id,pf.userId,u.username,u.email,pf.tokenId,pf.creditsOwned,pf.totalSpent,
