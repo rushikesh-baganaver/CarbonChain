@@ -3,6 +3,13 @@ import "./App.css";
 
 const API_URL = "http://localhost:5000/api";
 
+const apiFetch = (url, options = {}) => {
+  const token = localStorage.getItem("carbonchain_token");
+  const headers = { ...(options.headers || {}) };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return fetch(url, { ...options, headers });
+};
+
 function App() {
   const [projects, setProjects] = useState([]);
 
@@ -24,8 +31,11 @@ function App() {
 
   const [trades, setTrades] = useState([]);
   const [retirements, setRetirements] = useState([]);
-  const [users, setUsers] = useState([]);
-  const [currentUserId, setCurrentUserId] = useState(1);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [authMode, setAuthMode] = useState("login");
+  const [authData, setAuthData] = useState({ username: "", email: "", password: "" });
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [editingProjectId, setEditingProjectId] = useState(null);
 
   const [showForm, setShowForm] = useState(false);
   const [showMarketplace, setShowMarketplace] = useState(false);
@@ -46,27 +56,12 @@ function App() {
   });
 
   // =====================================================
-  // FETCH DEMO USERS
-  // =====================================================
-
-  const fetchUsers = async () => {
-    try {
-      const response = await fetch(`${API_URL}/users`);
-      if (!response.ok) throw new Error("Failed to fetch demo users");
-      const data = await response.json();
-      setUsers(Array.isArray(data) ? data : []);
-    } catch (error) {
-      console.error("Error fetching demo users:", error);
-    }
-  };
-
-  // =====================================================
   // FETCH PROJECTS
   // =====================================================
 
   const fetchProjects = async () => {
     try {
-      const response = await fetch(`${API_URL}/projects`);
+      const response = await apiFetch(`${API_URL}/projects`);
 
       if (!response.ok) {
         throw new Error("Failed to fetch projects");
@@ -87,7 +82,7 @@ function App() {
 
   const fetchStats = async () => {
     try {
-      const response = await fetch(`${API_URL}/stats`);
+      const response = await apiFetch(`${API_URL}/stats`);
 
       if (!response.ok) {
         throw new Error("Failed to fetch statistics");
@@ -107,7 +102,7 @@ function App() {
 
   const fetchMarketplace = async () => {
     try {
-      const response = await fetch(`${API_URL}/marketplace`);
+      const response = await apiFetch(`${API_URL}/marketplace`);
 
       if (!response.ok) {
         throw new Error("Failed to fetch marketplace");
@@ -127,7 +122,7 @@ function App() {
 
   const fetchPortfolio = async () => {
     try {
-      const response = await fetch(`${API_URL}/portfolio?userId=${currentUserId}`);
+      const response = await apiFetch(`${API_URL}/portfolio`);
 
       if (!response.ok) {
         throw new Error("Failed to fetch portfolio");
@@ -147,7 +142,7 @@ function App() {
 
   const fetchTrades = async () => {
     try {
-      const response = await fetch(`${API_URL}/trades?userId=${currentUserId}`);
+      const response = await apiFetch(`${API_URL}/trades`);
 
       if (!response.ok) {
         throw new Error("Failed to fetch trades");
@@ -168,7 +163,7 @@ function App() {
 
   const fetchRetirements = async () => {
     try {
-      const response = await fetch(`${API_URL}/retirements?userId=${currentUserId}`);
+      const response = await apiFetch(`${API_URL}/retirements`);
 
       if (!response.ok) {
         throw new Error("Failed to fetch retirement history");
@@ -187,7 +182,6 @@ function App() {
 
   const refreshData = async () => {
     await Promise.all([
-      fetchUsers(),
       fetchProjects(),
       fetchStats(),
       fetchMarketplace(),
@@ -200,8 +194,22 @@ function App() {
   };
 
   useEffect(() => {
-    refreshData();
-  }, [currentUserId]);
+    const restoreSession = async () => {
+      if (!localStorage.getItem("carbonchain_token")) { setLoading(false); return; }
+      try {
+        const response = await apiFetch(`${API_URL}/auth/me`);
+        if (!response.ok) throw new Error("Session expired");
+        const data = await response.json();
+        setCurrentUser(data.user);
+        await refreshData();
+      } catch (error) {
+        localStorage.removeItem("carbonchain_token");
+        setCurrentUser(null);
+        setLoading(false);
+      }
+    };
+    restoreSession();
+  }, []);
 
   // =====================================================
   // FORM
@@ -215,6 +223,7 @@ function App() {
   };
 
   const resetForm = () => {
+    setEditingProjectId(null);
     setFormData({
       name: "",
       type: "",
@@ -235,8 +244,8 @@ function App() {
     try {
       setSubmitting(true);
 
-      const response = await fetch(`${API_URL}/projects`, {
-        method: "POST",
+      const response = await apiFetch(editingProjectId ? `${API_URL}/projects/${editingProjectId}` : `${API_URL}/projects`, {
+        method: editingProjectId ? "PUT" : "POST",
 
         headers: {
           "Content-Type": "application/json",
@@ -262,7 +271,7 @@ function App() {
 
       await refreshData();
 
-      alert("Project registered successfully.");
+      alert(editingProjectId ? "Project updated. Run evidence screening again." : "Project registered successfully.");
     } catch (error) {
       console.error(error);
       alert(error.message);
@@ -271,6 +280,40 @@ function App() {
     }
   };
 
+  const handleEditProject = (project) => {
+    setEditingProjectId(project.id);
+    setFormData({ name: project.name, type: project.type, location: project.location, description: project.description, carbonReduction: String(project.carbonReduction), evidence: project.evidence });
+    setShowForm(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleAuthChange = (event) => setAuthData({ ...authData, [event.target.name]: event.target.value });
+
+  const handleAuthSubmit = async (event) => {
+    event.preventDefault();
+    try {
+      setAuthSubmitting(true);
+      const response = await apiFetch(`${API_URL}/auth/${authMode}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(authData) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Unable to authenticate.");
+      localStorage.setItem("carbonchain_token", data.token);
+      setCurrentUser(data.user);
+      setAuthData({ username: "", email: "", password: "" });
+      await refreshData();
+    } catch (error) { alert(error.message); }
+    finally { setAuthSubmitting(false); }
+  };
+
+  const handleLogout = async () => {
+    try { await apiFetch(`${API_URL}/auth/logout`, { method: "POST" }); } catch (error) { console.error(error); }
+    localStorage.removeItem("carbonchain_token");
+    setCurrentUser(null);
+    setProjects([]);
+    setPortfolio({ holdings: [], totalCredits: 0, totalSpent: 0 });
+    setTrades([]);
+    setRetirements([]);
+    setLoading(false);
+  };
   // =====================================================
   // PROJECT ACTION
   // =====================================================
@@ -283,7 +326,7 @@ function App() {
     try {
       setActionId(`${action}-${id}`);
 
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_URL}/projects/${id}/${action}`,
         {
           method: "PUT",
@@ -317,7 +360,7 @@ function App() {
     try {
       setActionId(`assess-${id}`);
 
-      const response = await fetch(`${API_URL}/projects/${id}/assess`, {
+      const response = await apiFetch(`${API_URL}/projects/${id}/assess`, {
         method: "POST",
       });
       const data = await response.json().catch(() => ({}));
@@ -358,7 +401,7 @@ function App() {
     try {
       setActionId(`delete-${id}`);
 
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_URL}/projects/${id}`,
         {
           method: "DELETE",
@@ -415,7 +458,7 @@ function App() {
     try {
       setActionId(`buy-${tokenId}`);
 
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_URL}/marketplace/buy`,
         {
           method: "POST",
@@ -425,8 +468,7 @@ function App() {
           },
 
           body: JSON.stringify({
-            userId: currentUserId,
-            tokenId,
+              tokenId,
             credits: quantity,
           }),
         }
@@ -485,11 +527,10 @@ function App() {
     try {
       setActionId(`retire-${holding.tokenId}`);
 
-      const response = await fetch(`${API_URL}/portfolio/retire`, {
+      const response = await apiFetch(`${API_URL}/portfolio/retire`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          userId: currentUserId,
           tokenId: holding.tokenId,
           credits: quantity,
           reason: reason.trim() || null,
