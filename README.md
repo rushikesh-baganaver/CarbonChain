@@ -5,7 +5,7 @@ CarbonChain is a student project exploring how environmental projects and carbon
 
 The prototype currently uses a React frontend, an Express backend, and an SQLite database. It supports account registration and login, user-owned project registration and editing, preliminary Python evidence screening, reviewer-gated approval and issuance, a simulated carbon-credit marketplace, buyer portfolios, purchases, and retirement records.
 
- > **Important project status:** This is a local development prototype. Email/password accounts and server-side sessions are implemented, with passwords hashed using Node.js scrypt and session tokens stored hashed in SQLite. The frontend currently stores the bearer token in browser local storage, so this is not production-grade authentication. Credit issuance and trading are simulated in SQLite. The Python service performs preliminary completeness checks only and does not verify real environmental impact. Solidity smart contracts, blockchain transactions, email verification, password reset, and MetaMask integration are not implemented. This is not a certified carbon registry or production carbon-credit marketplace.
+> **Important project status:** This is a local development prototype. Email/password accounts and server-side sessions are implemented, with passwords hashed using Node.js scrypt and session tokens stored hashed in SQLite. The frontend currently stores the bearer token in browser local storage, so this is not production-grade authentication. Credit issuance and trading are simulated in SQLite. The Python service performs preliminary completeness checks only and does not verify real environmental impact. Solidity smart contracts, blockchain transactions, email verification, password reset, and MetaMask integration are not implemented. This is not a certified carbon registry or production carbon-credit marketplace.
 
 ---
 
@@ -18,7 +18,7 @@ The project explores a workflow for managing environmental projects and the carb
 3. Issue a simulated quantity of carbon credits.
 4. Tokenize the issued credits in the local database.
 5. Make available credits visible in the marketplace.
-6. Let demo buyers purchase credits.
+6. Let buyers purchase credits.
 7. Let a buyer retire only the credits held in their own demo portfolio.
 8. Keep a retirement record for traceability.
 
@@ -57,7 +57,7 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 ### Important limitations
 - The browser stores the bearer session token in local storage. For production, move to secure HttpOnly cookies, add CSRF protections, rate limiting, email verification, password reset, monitoring, and a security review.
 - New public registrations receive the `user` role. Reviewer/admin roles must be provisioned by an operator. Set `BOOTSTRAP_ADMIN_EMAIL` before registering the designated administrator account.
-- Legacy projects with no owner are assigned to the first account registered after this migration so existing local demo work remains accessible.
+- Legacy projects without an owner and the original demo buyer's portfolio, trade, and retirement records are assigned to the first normal user account created after this migration.
 - Purchases and retirements update the local SQLite database. They are not blockchain transactions.
 - The Python service screens submission completeness and passes suitable submissions to a human reviewer. The human approval action is still manual. No automated measurement or independent verification of environmental impact is implemented.
 - Project evidence is stored as text in the current project form; automated document, image, satellite, or sensor evidence assessment is not implemented.
