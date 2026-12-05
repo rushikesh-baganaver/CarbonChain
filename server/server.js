@@ -252,10 +252,27 @@ if (projectCount === 0) {
 // The legacy Demo Buyer row has no email and must never be selected as a real account.
 const firstRegisteredUser = db.prepare("SELECT id FROM users WHERE email IS NOT NULL ORDER BY id ASC LIMIT 1").get();
 if (firstRegisteredUser) {
-  db.prepare("UPDATE projects SET ownerId = ? WHERE ownerId IS NULL").run(firstRegisteredUser.id);
-  db.prepare("UPDATE portfolio SET userId = ? WHERE userId = 1").run(firstRegisteredUser.id);
-  db.prepare("UPDATE trades SET userId = ? WHERE userId = 1").run(firstRegisteredUser.id);
-  db.prepare("UPDATE retirements SET userId = ? WHERE userId = 1").run(firstRegisteredUser.id);
+  // Merge legacy Demo Buyer holdings into the first real account. A seller may
+  // already have a portfolio row for the same token, so a plain UPDATE can
+  // violate the unique (userId, tokenId) constraint.
+  const migrateLegacyOwnership = db.transaction(() => {
+    db.prepare("UPDATE projects SET ownerId = ? WHERE ownerId IS NULL").run(firstRegisteredUser.id);
+
+    db.prepare(`
+      INSERT INTO portfolio (userId, tokenId, creditsOwned, totalSpent)
+      SELECT ?, tokenId, creditsOwned, totalSpent
+      FROM portfolio
+      WHERE userId = 1
+      ON CONFLICT(userId, tokenId) DO UPDATE SET
+        creditsOwned = portfolio.creditsOwned + excluded.creditsOwned,
+        totalSpent = portfolio.totalSpent + excluded.totalSpent
+    `).run(firstRegisteredUser.id);
+    db.prepare("DELETE FROM portfolio WHERE userId = 1").run();
+
+    db.prepare("UPDATE trades SET userId = ? WHERE userId = 1").run(firstRegisteredUser.id);
+    db.prepare("UPDATE retirements SET userId = ? WHERE userId = 1").run();
+  });
+  migrateLegacyOwnership();
 }
 // ======================================================
 // HELPERS
