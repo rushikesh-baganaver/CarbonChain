@@ -46,7 +46,7 @@ cd blockchain
 npm run deploy:local
 ```
 
-The deployer receives only the initial `DEFAULT_ADMIN_ROLE`. Grant registrar, verifier and issuer roles to separate approved addresses during setup. Do not use a personal wallet as a long-term production issuer.
+The deployer receives the single initial `DEFAULT_ADMIN_ROLE`, which is the on-chain Master Admin root (`MASTER_ADMIN_ROLE`). It alone can grant and revoke registrar, verifier and issuer roles, and it controls emergency pause/unpause. The root role cannot be granted, revoked or renounced through generic AccessControl methods. Root rotation requires a two-step proposal and acceptance by the new root address. Do not use a personal wallet as a long-term production issuer.
 
 ## Sepolia configuration (not deployed by default)
 
@@ -69,12 +69,12 @@ A deployment to Sepolia is a separate, deliberate action. This project setup doe
 
 | Role | Responsibility |
 |---|---|
-| `DEFAULT_ADMIN_ROLE` | Grants and revokes the other roles |
+| `MASTER_ADMIN_ROLE` / `DEFAULT_ADMIN_ROLE` | Single root authority; grants/revokes operational roles, controls emergency pause, and initiates two-step root rotation |
 | `PROJECT_REGISTRAR_ROLE` | Registers project references and metadata URIs |
 | `VERIFIER_ROLE` | Records verification hashes and can deactivate/reactivate verified projects |
 | `ISSUER_ROLE` | Issues credits for active, verified projects |
 
-Use separate operational wallets for registrar, verifier and issuer roles where possible. For a serious deployment, place administrative authority behind a multisig and obtain an independent smart-contract security review.
+Use separate operational wallets for registrar, verifier and issuer roles where possible. The root wallet should be secured with a hardware wallet or audited multisig before any public deployment. The contract is a student-project foundation and must receive an independent smart-contract security review before production use.
 
 ## Initial design choices
 
@@ -83,3 +83,13 @@ Use separate operational wallets for registrar, verifier and issuer roles where 
 - Metadata and verification evidence should be stored off-chain. Store content-addressed references or hashes on-chain, not private documents or personal information.
 - One token unit represents one project-defined credit unit. The application must enforce a consistent relationship to tCO2e and disclose the applicable methodology.
 - Marketplace settlement, fiat payments, bridge support, fractional credits and registry interoperability are not implemented in this first contract.
+
+## Master Admin emergency controls
+
+The on-chain Master Admin can call:
+- `pause()` to stop project registration, verification changes, credit issuance, transfers and retirement.
+- `unpause()` to resume those operations.
+- `grantRole(role, account)` and `revokeRole(role, account)` for operational roles only.
+- `proposeMasterAdmin(address)` followed by `acceptMasterAdmin()` from the proposed address to rotate the single root authority.
+
+No generic AccessControl call can create a second Master Admin or remove the current root. The application-side Master Admin account is not automatically connected to this wallet. The current Express backend is read-only for chain connectivity and does not broadcast transactions or store signing keys.
