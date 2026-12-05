@@ -67,6 +67,7 @@ async function hasRole(address,roleName,request=rpcRequest) {
 async function prepareProjectVerification(db,{actorId,projectId},request=rpcRequest) {
   const project=db.prepare("SELECT * FROM projects WHERE id=?").get(Number(projectId));
   if(!project||project.status!=="Pending Verification"||project.cancelledAt) throw new Error("Project is not eligible for human verification.");
+  if(db.prepare("SELECT id FROM blockchain_project_lifecycle_intents WHERE projectId=? AND operation='PROJECT_VERIFICATION' AND status='SUBMITTED' LIMIT 1").get(Number(projectId))) throw new Error("A verification transaction is already awaiting confirmation.");
   if(project.oracleAssessmentStatus!=="READY_FOR_HUMAN_REVIEW"||!project.oracleAssessmentId) throw new Error("A complete evidence-screening result is required before human verification.");
   if(project.blockchainRegistrationStatus!=="CONFIRMED"||!project.blockchainProjectRef) throw new Error("Confirm the project's on-chain registration before recording verification.");
   const ctx=await context(db,actorId,"PROJECT_VERIFY",request);
@@ -89,6 +90,7 @@ async function prepareProjectVerification(db,{actorId,projectId},request=rpcRequ
 async function prepareCreditIssuance(db,{actorId,projectId,amount},request=rpcRequest) {
   const project=db.prepare("SELECT * FROM projects WHERE id=?").get(Number(projectId));
   if(!project||project.status!=="Verified"||project.cancelledAt) throw new Error("Only an approved, active project can issue credits.");
+  if(db.prepare("SELECT id FROM blockchain_project_lifecycle_intents WHERE projectId=? AND operation='CREDIT_ISSUANCE' AND status='SUBMITTED' LIMIT 1").get(Number(projectId))) throw new Error("A credit issuance transaction is already awaiting confirmation.");
   if(project.blockchainRegistrationStatus!=="CONFIRMED"||!project.blockchainProjectRef) throw new Error("Project registration is not confirmed on-chain.");
   if(!project.blockchainVerificationTx||project.blockchainVerificationStatus!=="CONFIRMED") throw new Error("On-chain human verification must be confirmed before issuing credits.");
   const quantity=String(amount??"").trim();
@@ -109,7 +111,7 @@ async function prepareCreditIssuance(db,{actorId,projectId,amount},request=rpcRe
 async function verifyLifecycleTransaction(db,{actorId,projectId,transactionHash,operation},request=rpcRequest) {
   const hash=String(transactionHash||"").trim();
   if(!/^0x[a-fA-F0-9]{64}$/.test(hash)) throw new Error("A valid transaction hash is required.");
-  const pending=db.prepare("SELECT * FROM blockchain_project_lifecycle_intents WHERE projectId=? AND actorId=? AND operation=? AND status='PREPARED' ORDER BY id DESC LIMIT 1").get(Number(projectId),Number(actorId),operation);
+  const pending=db.prepare("SELECT * FROM blockchain_project_lifecycle_intents WHERE projectId=? AND actorId=? AND operation=? AND status='PREPARED' AND createdAt >= datetime('now','-15 minutes') ORDER BY id DESC LIMIT 1").get(Number(projectId),Number(actorId),operation);
   if(!pending) throw new Error("Prepare the requested blockchain action before submitting a transaction.");
   const ctx=await context(db,actorId,operation==="PROJECT_VERIFICATION"?"PROJECT_VERIFY":"CREDIT_ISSUE",request);
   if(ctx.wallet.walletAddress.toLowerCase()!==pending.fromAddress.toLowerCase()||ctx.chainId!==Number(pending.chainId)||ctx.contract.toLowerCase()!==pending.contractAddress.toLowerCase()) throw new Error("The linked wallet or blockchain configuration changed after preparation.");
