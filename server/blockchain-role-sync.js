@@ -36,6 +36,7 @@ async function rpcRequest(url, method, params = []) {
   return body.result;
 }
 async function prepareContractRoleChange(db, { actorId, targetUserId, permission, action }, request = rpcRequest) {
+  if (process.env.BLOCKCHAIN_ENABLED !== "true") throw new Error("Set BLOCKCHAIN_ENABLED=true before preparing blockchain role transactions.");
   const normalizedPermission = String(permission || "").trim().toUpperCase();
   const roleName = ROLE_BY_PERMISSION[normalizedPermission];
   if (!roleName) throw new Error("This application permission has no delegable Solidity role. Credit transfer and retirement are holder actions; contract pause is reserved for the on-chain root.");
@@ -108,6 +109,7 @@ async function prepareContractRoleChange(db, { actorId, targetUserId, permission
 
 
 async function verifySubmittedRoleTransaction(db, { actorId, transactionHash }, request = rpcRequest) {
+  if (process.env.BLOCKCHAIN_ENABLED !== "true") throw new Error("Set BLOCKCHAIN_ENABLED=true before recording blockchain role transactions.");
   const hash = String(transactionHash || "").trim();
   if (!/^0x[a-fA-F0-9]{64}$/.test(hash)) throw new Error("A valid transaction hash is required.");
   const root = db.prepare("SELECT rootUserId FROM master_admin_guard WHERE id = 1").get();
