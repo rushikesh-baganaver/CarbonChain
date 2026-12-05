@@ -1692,8 +1692,7 @@ function App() {
                       <p>
                         <strong>Transaction:</strong>{" "}{trade.type}
                       </p>
-                      {isStaff && <p><strong>Buyer:</strong> {trade.username || "Unknown account"}</p>
-                      </p>
+                      {isStaff && <p><strong>Buyer:</strong> {trade.username || "Unknown account"}</p>}
 
                       <p>
                         <strong>
