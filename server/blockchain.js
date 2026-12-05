@@ -19,6 +19,10 @@ const ABI = [
   "function issueCredits(address recipient,uint256 tokenId,uint256 amount)",
   "function retireCredits(uint256 tokenId,uint256 amount,bytes32 reference)",
   "function safeTransferFrom(address from,address to,uint256 id,uint256 amount,bytes data)",
+  "function transferCreditsFrom(address holder,address recipient,uint256 tokenId,uint256 amount)",
+  "function retireCreditsFrom(address holder,uint256 tokenId,uint256 amount,bytes32 reference)",
+  "function setApprovalForAll(address operator,bool approved)",
+  "function isApprovedForAll(address account,address operator) view returns (bool)",
   "function pausePlatform()",
   "function unpausePlatform()",
   "function paused() view returns (bool)",
@@ -26,7 +30,8 @@ const ABI = [
   "event CreditsIssued(address indexed recipient,uint256 indexed tokenId,uint256 amount,address indexed issuedBy)",
   "event CreditsRetired(address indexed holder,uint256 indexed tokenId,uint256 amount,bytes32 indexed reference,address retiredBy)",
   "event TransferSingle(address indexed operator,address indexed from,address indexed to,uint256 id,uint256 value)",
-  "event TransferBatch(address indexed operator,address indexed from,address indexed to,uint256[] ids,uint256[] values)"
+  "event TransferBatch(address indexed operator,address indexed from,address indexed to,uint256[] ids,uint256[] values)",
+  "event ApprovalForAll(address indexed account,address indexed operator,bool approved)"
 ];
 
 const ROLE_NAMES = ["ADMIN_ROLE", "REVIEWER_ROLE", "ISSUER_ROLE", "MARKET_OPERATOR_ROLE", "RETIREMENT_OPERATOR_ROLE"];
@@ -117,7 +122,7 @@ function encodeRetirement(tokenId, amount, reference) {
   return iface.encodeFunctionData("retireCredits", [BigInt(tokenId), BigInt(amount), reference]);
 }
 
-function encodeTransfer(from, to, tokenId, amount) {
+function encodeDelegatedTransfer(holder, recipient, tokenId, amount) {\n  return iface.encodeFunctionData("transferCreditsFrom", [normalizeAddress(holder), normalizeAddress(recipient), BigInt(tokenId), BigInt(amount)]);\n}\n\nfunction encodeDelegatedRetirement(holder, tokenId, amount, reference) {\n  return iface.encodeFunctionData("retireCreditsFrom", [normalizeAddress(holder), BigInt(tokenId), BigInt(amount), reference]);\n}\n\nfunction encodeApproval(operator, approved) {\n  return iface.encodeFunctionData("setApprovalForAll", [normalizeAddress(operator), Boolean(approved)]);\n}\n\nfunction encodeTransfer(from, to, tokenId, amount) {
   return iface.encodeFunctionData("safeTransferFrom", [normalizeAddress(from), normalizeAddress(to), BigInt(tokenId), BigInt(amount), "0x"]);
 }
 
@@ -146,5 +151,5 @@ async function verifyTransactionReceipt(txHash) {
 module.exports = {
   ABI, ROLE_NAMES, ROLE_HASHES, iface, config, getStatus, assertReady, getContract,
   normalizeAddress, verifyWalletMessage, hasRole, encodeRoleUpdate, encodeIssuance,
-  encodeRetirement, encodeTransfer, verifyTransactionReceipt
+  encodeRetirement, encodeTransfer, encodeDelegatedTransfer, encodeDelegatedRetirement, encodeApproval, verifyTransactionReceipt
 };
