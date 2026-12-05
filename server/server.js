@@ -41,6 +41,24 @@ addColumnIfMissing("projects", "issuedCredits", "REAL NOT NULL DEFAULT 0");
 addColumnIfMissing("projects", "tokenizedCredits", "REAL NOT NULL DEFAULT 0");
 addColumnIfMissing("projects", "retiredCredits", "REAL NOT NULL DEFAULT 0");
 
+addColumnIfMissing("projects", "oracleAssessmentStatus", "TEXT");
+addColumnIfMissing("projects", "oracleAssessmentId", "TEXT");
+addColumnIfMissing("projects", "oracleAssessedAt", "TEXT");
+
+db.prepare(`
+  CREATE TABLE IF NOT EXISTS oracle_assessments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    projectId INTEGER NOT NULL,
+    assessmentId TEXT NOT NULL UNIQUE,
+    assessmentStatus TEXT NOT NULL,
+    responseJson TEXT NOT NULL,
+    assessedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (projectId) REFERENCES projects(id)
+  )
+`).run();
+
+db.prepare("CREATE INDEX IF NOT EXISTS idx_oracle_assessments_project ON oracle_assessments(projectId)").run();
+
 // Users are demo accounts only. This is not authentication.
 db.prepare(`
   CREATE TABLE IF NOT EXISTS users (
@@ -261,6 +279,104 @@ app.post("/api/projects", (req, res) => {
   }
 });
 
+// Send project information to the standalone Python evidence-screening service.
+// A passing result means "ready for human review", never automatic environmental verification.
+app.post("/api/projects/:id/assess", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ message: "Invalid project ID." });
+  }
+
+  const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
+  if (!project) return res.status(404).json({ message: "Project not found." });
+  if (project.status !== "Pending Verification") {
+    return res.status(400).json({ message: "Only pending projects can be screened." });
+  }
+
+  const oracleUrl = process.env.ORACLE_URL || "http://127.0.0.1:8000";
+  try {
+    const oracleResponse = await fetch(`${oracleUrl}/assess`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project_id: project.id,
+        name: project.name,
+        project_type: project.type,
+        location: project.location,
+        description: project.description,
+        carbon_reduction: project.carbonReduction,
+        evidence: project.evidence
+      }),
+      signal: AbortSignal.timeout(10000)
+    });
+
+    const result = await oracleResponse.json().catch(() => null);
+    if (!oracleResponse.ok || !result) {
+      return res.status(502).json({
+        message: "The Python evidence-screening service returned an invalid response.",
+        oracleStatus: oracleResponse.status
+      });
+    }
+
+    const requiredFields = ["assessment_id", "assessment_status", "checks"];
+    if (!requiredFields.every((field) => Object.prototype.hasOwnProperty.call(result, field))) {
+      return res.status(502).json({ message: "The Python service response is missing required assessment fields." });
+    }
+
+    const assessedAt = result.assessed_at || new Date().toISOString();
+    const saveAssessment = db.transaction(() => {
+      db.prepare(`
+        INSERT INTO oracle_assessments
+          (projectId, assessmentId, assessmentStatus, responseJson, assessedAt)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(id, result.assessment_id, result.assessment_status, JSON.stringify(result), assessedAt);
+
+      db.prepare(`
+        UPDATE projects
+        SET oracleAssessmentStatus = ?, oracleAssessmentId = ?, oracleAssessedAt = ?
+        WHERE id = ?
+      `).run(result.assessment_status, result.assessment_id, assessedAt, id);
+    });
+    saveAssessment();
+
+    return res.status(201).json({
+      message: "Evidence screening completed. This result does not certify environmental impact.",
+      assessment: result
+    });
+  } catch (error) {
+    console.error("Python Oracle request failed:", error);
+    const unavailable = error.name === "TimeoutError" || error.name === "AbortError" || error.cause?.code === "ECONNREFUSED";
+    return res.status(unavailable ? 503 : 502).json({
+      message: unavailable
+        ? "Python Oracle is unavailable. Start the Oracle service on port 8000 and try again."
+        : "Unable to communicate with the Python evidence-screening service."
+    });
+  }
+});
+
+app.get("/api/projects/:id/assessments", (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
+    const project = db.prepare("SELECT id FROM projects WHERE id = ?").get(id);
+    if (!project) return res.status(404).json({ message: "Project not found." });
+    const records = db.prepare(`
+      SELECT assessmentId, assessmentStatus, responseJson, assessedAt
+      FROM oracle_assessments
+      WHERE projectId = ?
+      ORDER BY id DESC
+    `).all(id).map((record) => ({
+      assessmentId: record.assessmentId,
+      assessmentStatus: record.assessmentStatus,
+      assessedAt: record.assessedAt,
+      assessment: JSON.parse(record.responseJson)
+    }));
+    return res.json(records);
+  } catch (error) {
+    return errorResponse(res, error, "Failed to fetch project assessment history.");
+  }
+});
+
 app.put("/api/projects/:id/verify", (req, res) => {
   try {
     const id = Number(req.params.id);
@@ -268,6 +384,11 @@ app.put("/api/projects/:id/verify", (req, res) => {
     const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
     if (!project) return res.status(404).json({ message: "Project not found." });
     if (project.status !== "Pending Verification") return res.status(400).json({ message: "Project is not awaiting verification." });
+    if (project.oracleAssessmentStatus !== "READY_FOR_HUMAN_REVIEW") {
+      return res.status(400).json({
+        message: "Run the Python evidence screening first. A project must be marked READY_FOR_HUMAN_REVIEW before a human reviewer can approve it."
+      });
+    }
     db.prepare("UPDATE projects SET status = 'Verified' WHERE id = ?").run(id);
     res.json(db.prepare("SELECT * FROM projects WHERE id = ?").get(id));
   } catch (error) {
