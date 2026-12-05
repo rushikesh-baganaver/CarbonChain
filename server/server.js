@@ -582,7 +582,7 @@ app.post("/api/master-admin/blockchain/role-sync/submitted", requireAuth, requir
 
 app.post("/api/master-admin/blockchain/reconcile", requireAuth, requireMasterAdminRoot, async (req, res) => {
   try {
-    const summary = await reconcileSubmittedTransactions(db, { minConfirmations: req.body.minConfirmations });
+    const summary = await reconcileSubmittedTransactions(db, { minConfirmations: req.body.minConfirmations, onConfirmed: async (database, transaction, receipt) => { if (["PROJECT_VERIFICATION","CREDIT_ISSUANCE"].includes(transaction.operation)) await confirmLifecycleTransaction(database, transaction, receipt); } });
     return res.json({ message: "Submitted blockchain transactions were checked against on-chain receipts.", summary });
   } catch (error) {
     return res.status(503).json({ message: error.message });
