@@ -110,7 +110,8 @@ The Python evidence-screening service is in `oracle/` and is called by the Expre
 ## 5. Run the project locally
 
 ### Requirements
-- Node.js and npm
+- Node.js 18.17 or newer and npm
+- Python 3.10 or newer and pip
 - Git
 
 ### Start the backend
@@ -248,13 +249,17 @@ The planned blockchain stage may include:
 
 These features must not be described as implemented until the contracts, tests, and integration are present in the repository and working.
 
-## 9. Project limitations and responsible use
+## 9. Automated repository checks
+
+GitHub Actions runs the Python Oracle unit tests, checks backend JavaScript syntax, installs frontend dependencies, and builds the React frontend on pushes and pull requests to `main`.
+
+## 10. Project limitations and responsible use
 
 CarbonChain is an academic prototype for exploring system design. It does not issue certified carbon credits, independently measure environmental impact, or replace recognized carbon standards and registries.
 
 Real-world credit claims require credible measurement, reporting, independent verification, safeguards against double counting, and compliance with applicable standards and laws.
 
-## 10. Contributors
+## 11. Contributors
 
 - Rushikesh Baganaver
 - Nikhil More
