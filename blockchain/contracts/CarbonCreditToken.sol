@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {ERC1155} from "@openzeppelin/contracts/token/ERC1155/ERC1155.sol";
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 
 /**
  * @title CarbonCreditToken
@@ -16,7 +17,7 @@ import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
  * This contract records authorization and token movements. It does not measure
  * emissions, validate evidence, or certify environmental impact by itself.
  */
-contract CarbonCreditToken is ERC1155, AccessControl {
+contract CarbonCreditToken is ERC1155, AccessControl, Pausable {
     bytes32 public constant PROJECT_REGISTRAR_ROLE = keccak256("PROJECT_REGISTRAR_ROLE");
     bytes32 public constant VERIFIER_ROLE = keccak256("VERIFIER_ROLE");
     bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
@@ -52,7 +53,25 @@ contract CarbonCreditToken is ERC1155, AccessControl {
     error ReferenceAlreadyUsed();
 
     constructor() ERC1155("") {
+        // The deployer is the initial on-chain Master Admin authority.
+        // This root account controls all operational role grants and emergency pause.
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
+    }
+
+    function pause() external onlyRole(DEFAULT_ADMIN_ROLE) {
+        _pause();
+    }
+
+    function unpause() external onlyRole(DEFAULT_ADMIN_ROLE) {
+        _unpause();
+    }
+
+    function _update(address from, address to, uint256[] memory ids, uint256[] memory values)
+        internal
+        override
+        whenNotPaused
+    {
+        super._update(from, to, ids, values);
     }
 
     function registerProject(bytes32 projectRef, string calldata metadataURI)
