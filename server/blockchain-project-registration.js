@@ -57,6 +57,16 @@ async function verifyProjectRegistrationTransaction(db, { actorId, projectId, tr
   if (!/^0x[a-fA-F0-9]{64}$/.test(hash)) throw new Error("A valid transaction hash is required.");
   const pending = db.prepare("SELECT * FROM blockchain_project_registration_intents WHERE projectId = ? AND actorId = ? AND status = 'PREPARED' ORDER BY id DESC LIMIT 1").get(Number(projectId),Number(actorId));
   if (!pending) throw new Error("Prepare a project registration before submitting a transaction.");
+  const actor = db.prepare("SELECT role FROM users WHERE id = ?").get(Number(actorId));
+  if (!actor || !["admin","reviewer","master_admin"].includes(actor.role)) throw new Error("Your account no longer has an operational role.");
+  const root = db.prepare("SELECT rootUserId FROM master_admin_guard WHERE id = 1").get();
+  const isRoot = Boolean(root && Number(root.rootUserId) === Number(actorId));
+  const delegation = db.prepare("SELECT revokedAt FROM blockchain_role_delegations WHERE userId = ? AND permission = 'PROJECT_REGISTER'").get(Number(actorId));
+  if (!isRoot && (!delegation || delegation.revokedAt)) throw new Error("Your PROJECT_REGISTER application delegation is no longer active.");
+  const wallet = db.prepare("SELECT walletAddress, chainId FROM wallet_accounts WHERE userId = ?").get(Number(actorId));
+  if (!wallet || wallet.walletAddress.toLowerCase() !== pending.fromAddress.toLowerCase() || Number(wallet.chainId) !== Number(pending.chainId)) throw new Error("The wallet used to prepare this transaction is no longer linked to your account.");
+  const project = db.prepare("SELECT status, cancelledAt FROM projects WHERE id = ?").get(Number(projectId));
+  if (!project || project.status !== "Pending Verification" || project.cancelledAt) throw new Error("Project is no longer eligible for on-chain registration.");
   const rpcUrl = String(process.env.BLOCKCHAIN_RPC_URL || "").trim();
   const chainId = Number(process.env.BLOCKCHAIN_CHAIN_ID);
   const contractAddress = String(process.env.BLOCKCHAIN_CONTRACT_ADDRESS || "").trim();
