@@ -56,7 +56,7 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 
 ### Important limitations
 - The browser stores the bearer session token in local storage. For production, move to secure HttpOnly cookies, add CSRF protections, rate limiting, email verification, password reset, monitoring, and a security review.
-- New public registrations receive the `user` role. Reviewer/admin roles must be provisioned by an operator. Set `BOOTSTRAP_ADMIN_EMAIL` before registering the designated administrator account.
+- The first registered account is assigned the protected `master_admin` role. Every later public registration receives the `user` role. Only the master administrator can promote users to `admin` or demote admins back to `user`.
 - Legacy projects without an owner and the original demo buyer's portfolio, trade, and retirement records are assigned to the first registered account created after this migration.
 - Purchases and retirements update the local SQLite database. They are not blockchain transactions.
 - The Python service screens submission completeness and passes suitable submissions to a human reviewer. The human approval action is still manual. No automated measurement or independent verification of environmental impact is implemented.
@@ -122,10 +122,9 @@ Create `server/.env` if you need to configure the Oracle URL or bootstrap a revi
 
 ```env
 ORACLE_URL=http://127.0.0.1:8000
-BOOTSTRAP_ADMIN_EMAIL=reviewer@example.com
 ```
 
-Register or log in using the exact email in `BOOTSTRAP_ADMIN_EMAIL` to give that authenticated account the `admin` role. Do not use your normal project-developer account as the administrator if you want to keep review separate. Never commit real secrets to GitHub.
+Never commit real secrets to GitHub.
 
 Open a terminal in the project folder:
 
