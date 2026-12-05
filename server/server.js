@@ -194,11 +194,38 @@ if (projectCount === 0) {
 // HELPERS
 // ======================================================
 
-function getUserId(req) {
-  const raw = req.query.userId ?? req.body?.userId ?? 1;
-  const id = Number(raw);
-  if (!Number.isInteger(id) || id <= 0) return null;
-  return db.prepare("SELECT id, username FROM users WHERE id = ?").get(id) || null;
+function hashToken(token) {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+function createSession(userId) {
+  const token = crypto.randomBytes(32).toString("hex");
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  db.prepare("DELETE FROM sessions WHERE expiresAt <= ?").run(new Date().toISOString());
+  db.prepare("INSERT INTO sessions (userId, tokenHash, expiresAt) VALUES (?, ?, ?)").run(userId, hashToken(token), expiresAt);
+  return token;
+}
+
+function requireAuth(req, res, next) {
+  const header = req.headers.authorization || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  if (!token) return res.status(401).json({ message: "Please log in to continue." });
+  const session = db.prepare("SELECT u.id, u.username, u.email, u.role, s.id AS sessionId FROM sessions s JOIN users u ON u.id = s.userId WHERE s.tokenHash = ? AND s.expiresAt > ?").get(hashToken(token), new Date().toISOString());
+  if (!session) return res.status(401).json({ message: "Your session has expired. Please log in again." });
+  req.user = { id: session.id, username: session.username, email: session.email, role: session.role };
+  req.sessionId = session.sessionId;
+  next();
+}
+
+function requireRole(...roles) {
+  return (req, res, next) => {
+    if (!req.user || !roles.includes(req.user.role)) return res.status(403).json({ message: "You do not have permission to perform this action." });
+    next();
+  };
+}
+
+function getOwnedProject(id, userId) {
+  return db.prepare("SELECT * FROM projects WHERE id = ? AND ownerId = ?").get(id, userId);
 }
 
 function validPositiveNumber(value) {
