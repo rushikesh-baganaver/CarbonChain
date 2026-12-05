@@ -29,6 +29,8 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 ### Frontend
 - React application built with Vite.
 - Environmental project registration form.
+- Python evidence-screening action with visible assessment status.
+- Manual approval step after a passing completeness screen.
 - Project status and lifecycle actions.
 - Dashboard statistics.
 - Carbon-credit marketplace.
@@ -40,7 +42,8 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 ### Backend
 - Node.js and Express REST API.
 - SQLite database using `better-sqlite3`.
-- Project registration, verification, issuance, and tokenization routes.
+- Project registration, Python Oracle screening, human approval, issuance, and tokenization routes.
+- Stored Oracle assessment history and latest assessment status on each project.
 - Marketplace listing and simulated purchase transactions.
 - Demo user records.
 - User-scoped portfolio, trade-history, and retirement-history queries.
@@ -54,7 +57,7 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 - Demo users are selected by a `userId` value. This is for development only and does not prove a user's identity.
 - No password login, sessions, access tokens, or production authorization are implemented.
 - Purchases and retirements update the local SQLite database. They are not blockchain transactions.
-- Project verification is currently a manual demo action. It is not performed by an automated Proof-of-Impact Oracle.
+- The Python service screens submission completeness and passes suitable submissions to a human reviewer. The human approval action is still manual. No automated measurement or independent verification of environmental impact is implemented.
 - Project evidence is stored as text in the current project form; automated document, image, satellite, or sensor evidence assessment is not implemented.
 - The prototype's statistics and sample project values are demonstration data, not independently verified environmental claims.
 
@@ -121,9 +124,23 @@ The API runs at:
 http://localhost:5000
 ```
 
-### Start the frontend
+### Start the Python evidence-screening service
 
 Open a second terminal in the project folder:
+
+```bash
+cd oracle
+py -m venv .venv
+.venv\\Scripts\\activate
+pip install -r requirements.txt
+uvicorn main:app --reload --host 127.0.0.1 --port 8000
+```
+
+Keep this terminal running. The Express backend calls the Oracle at `http://127.0.0.1:8000` by default. You can override this with the `ORACLE_URL` environment variable.
+
+### Start the frontend
+
+Open another terminal in the project folder:
 
 ```bash
 cd client
@@ -148,7 +165,7 @@ Keep both terminals running while using the application.
 | POST | `/api/users` | Create a demo user |
 | GET | `/api/projects` | List environmental projects |
 | POST | `/api/projects` | Register a project |
-| PUT | `/api/projects/:id/verify` | Mark a pending project as verified |
+| POST | `/api/projects/:id/assess` | Send project information to the Python completeness-screening service |\n| GET | `/api/projects/:id/assessments` | Retrieve stored screening history for a project |\n| PUT | `/api/projects/:id/verify` | Record manual human approval after a passing screening |
 | PUT | `/api/projects/:id/issue` | Issue simulated credits for a verified project |
 | PUT | `/api/projects/:id/tokenize` | Create a local token record for issued credits |
 | GET | `/api/stats` | Retrieve dashboard statistics |
