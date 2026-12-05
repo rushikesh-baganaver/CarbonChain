@@ -122,7 +122,7 @@ async function verifySubmittedRoleTransaction(db, { actorId, transactionHash }, 
   const input = String(tx.input || tx.data || "").toLowerCase();
   const selector = input.slice(0, 10);
   const action = selector === SELECTORS.grantRole ? "GRANT" : selector === SELECTORS.revokeRole ? "REVOKE" : null;
-  if (!action || input.length !== 4 + 64 * 2 + 64 * 2) throw new Error("The transaction calldata is not a supported grantRole or revokeRole call.");
+  if (!action || input.length !== 138) throw new Error("The transaction calldata is not a supported grantRole or revokeRole call.");
   const roleHex = "0x" + input.slice(10, 74);
   const targetAddress = "0x" + input.slice(98, 138);
   const knownRoleNames = Object.entries(ROLE_BY_PERMISSION);
