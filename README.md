@@ -57,7 +57,7 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 ### Important limitations
 - The browser stores the bearer session token in local storage. For production, move to secure HttpOnly cookies, add CSRF protections, rate limiting, email verification, password reset, monitoring, and a security review.
 - New public registrations receive the `user` role. Reviewer/admin roles must be provisioned by an operator. Set `BOOTSTRAP_ADMIN_EMAIL` before registering the designated administrator account.
-- Legacy projects without an owner and the original demo buyer's portfolio, trade, and retirement records are assigned to the first normal user account created after this migration.
+- Legacy projects without an owner and the original demo buyer's portfolio, trade, and retirement records are assigned to the first registered account created after this migration.
 - Purchases and retirements update the local SQLite database. They are not blockchain transactions.
 - The Python service screens submission completeness and passes suitable submissions to a human reviewer. The human approval action is still manual. No automated measurement or independent verification of environmental impact is implemented.
 - Project evidence is stored as text in the current project form; automated document, image, satellite, or sensor evidence assessment is not implemented.
@@ -182,6 +182,8 @@ Keep both terminals running while using the application.
 | POST | `/api/auth/login` | Log in and create a session |
 | GET | `/api/auth/me` | Retrieve the current signed-in account |
 | POST | `/api/auth/logout` | Revoke the current session |
+| GET | `/api/admin/users` | List registered accounts (master administrator only) |
+| PATCH | `/api/admin/users/:id/role` | Promote a user to admin or demote an admin to user (master administrator only) |
 | GET | `/api/projects` | List projects owned by the signed-in user (reviewers/admins can view all) |
 | POST | `/api/projects` | Register a project for the signed-in user |
 | PUT | `/api/projects/:id` | Edit an owned project while it is pending; clears the latest screening status but preserves assessment history |
