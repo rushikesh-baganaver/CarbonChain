@@ -217,3 +217,28 @@ main > h2 { text-align: center; margin-bottom: 18px; }
   .main-nav button { flex: 1 1 auto; }
   .notification-card { flex-direction: column; }
 }
+
+
+/* Master Admin database control centre */
+.database-control-section { margin-top: 28px; }
+.database-count-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:12px; }
+.database-count-grid .card { min-width:0; }
+.database-count-grid .card h3 { text-transform:capitalize; overflow-wrap:anywhere; }
+.database-warning,.database-preview,.database-result,.database-backups {
+  margin:20px 0; padding:18px; border:1px solid rgba(180,145,65,.45);
+  border-radius:12px; background:rgba(180,145,65,.08);
+}
+.database-warning p,.database-category small,.database-backups p { display:block; margin:8px 0 0; line-height:1.5; }
+.database-category-list { display:grid; gap:10px; margin:14px 0 20px; }
+.database-category { display:flex; align-items:flex-start; gap:12px; padding:14px; border:1px solid var(--border-color,rgba(128,128,128,.25)); border-radius:10px; cursor:pointer; }
+.database-category input { margin-top:4px; width:18px; height:18px; flex:0 0 auto; }
+.database-category span { display:block; }
+.database-category small { opacity:.78; }
+.database-preview input { display:block; width:min(100%,420px); margin:10px 0; padding:11px; border-radius:8px; }
+.database-preview ul,.database-result ul { columns:2; padding-left:22px; }
+.database-result { border-color:rgba(45,160,100,.5); }
+.database-result button,.database-backups button { margin-top:8px; }
+@media(max-width:640px) {
+  .database-preview ul,.database-result ul { columns:1; }
+  .database-category { padding:11px; }
+}
