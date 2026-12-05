@@ -1062,6 +1062,7 @@ function App() {
               <strong>Root authority protected</strong>
               <p>Root account ID: {blockchainGovernance.rootUserId ?? "Not established yet"}. Only this Master Admin can grant or revoke operational blockchain permissions. No delegated permission can administer roles or change the root account.</p>
               <p>Revocation blocks future application-authorized operations. It cannot reverse a transaction already broadcast or confirmed on a public blockchain.</p>
+              <p><strong>On-chain boundary:</strong> these grants control application permissions. The Solidity contract's root wallet remains the only account that can grant or revoke contract roles until wallet ownership verification and secure MetaMask signing are integrated. The application currently does not broadcast chain transactions.</p>
             </div>
             <h3>Delegated permissions</h3>
             {governanceLoading ? <p>Loading governance records...</p> : blockchainGovernance.delegations.length === 0 ? (
