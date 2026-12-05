@@ -1,6 +1,7 @@
 const express = require("express");
 const cors = require("cors");
 const Database = require("better-sqlite3");
+const crypto = require("crypto");
 require("dotenv").config();
 
 const app = express();
