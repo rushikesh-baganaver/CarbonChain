@@ -500,7 +500,7 @@ app.put("/api/projects/:id/issue", requireAuth, requireRole("reviewer", "admin")
 app.put("/api/projects/:id/tokenize", requireAuth, (req, res) => {
   try {
     const id = Number(req.params.id);
-    const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
+    const project = getOwnedProject(id, req.user.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
     if (!project) return res.status(404).json({ message: "Project not found." });
     if (project.status !== "Issued") return res.status(400).json({ message: "Credits must be issued before tokenization." });
@@ -698,7 +698,7 @@ app.delete("/api/projects/:id", requireAuth, (req, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
-    const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
+    const project = getOwnedProject(id, req.user.id);
     if (!project) return res.status(404).json({ message: "Project not found." });
 
     const history = db.prepare(`
