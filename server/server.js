@@ -409,7 +409,7 @@ app.get("/api/blockchain/status", requireAuth, async (req, res) => {
 
 // Read-only transaction history for platform staff. No endpoint submits
 // transactions or changes ledger state until signing and reconciliation exist.
-app.get("/api/blockchain/transactions", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => {
+app.get("/api/blockchain/transactions", requireAuth, requireBlockchainPermission("VIEW_TRANSACTIONS"), (req, res) => {
   try {
     const result = listBlockchainTransactions(db, {
       limit: req.query.limit,
