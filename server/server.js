@@ -697,7 +697,7 @@ app.put("/api/projects/:id/issue", requireAuth, requireRole("reviewer", "admin",
 
 app.put("/api/projects/:id/tokenize", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => {
   try {
-    if (blockchain.config().enabled) return res.status(409).json({ message: "Blockchain mode is active. Use POST /api/blockchain/issuance-intents and confirm the mined transaction before credits are added to the database." });
+    if (blockchain.config().enabled || hasOnchainRecords()) return res.status(409).json({ message: "Blockchain-linked records exist or blockchain mode is active. Use POST /api/blockchain/issuance-intents and confirm the mined transaction before credits are added to the database." });
     const id = Number(req.params.id);
     const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
@@ -941,6 +941,7 @@ app.patch("/api/retirement-requests/:id/review", requireAuth, requireRole("revie
     }
     const linkedToken = db.prepare("SELECT contractAddress FROM carbon_credits WHERE tokenId=?").get(request.tokenId);
     if (blockchain.config().enabled || linkedToken?.contractAddress) {
+      if (!linkedToken?.contractAddress) return res.status(409).json({ message: "Blockchain mode only supports retirement of credit batches that have a confirmed on-chain issuance." });
       if (!blockchain.config().enabled || !blockchain.config().configured) return res.status(503).json({ message: "This retirement belongs to an on-chain credit batch. Enable and configure the verified blockchain connection before approving it." });
       const updated = db.prepare("UPDATE retirement_requests SET status='Approved',blockchainStatus='AWAITING_HOLDER_TRANSACTION',reviewedBy=?,reviewNote=?,reviewedAt=CURRENT_TIMESTAMP WHERE id=? AND status='Pending'").run(req.user.id,note,id);
       if (updated.changes !== 1) return res.status(409).json({ message: "This request has already been reviewed." });
