@@ -64,7 +64,7 @@ test("verification confirmation requires the exact indexed contract event", asyn
       logs:[{address:process.env.BLOCKCHAIN_CONTRACT_ADDRESS,topics:[topic0,projectRef,verificationHash,"0x"+reviewer.slice(2).padStart(64,"0")],data:"0x"}]
     },async()=>topic0);
     assert.deepEqual(result,{verified:true});
-    assert.equal(db.updates.length,1);
+    assert.equal(db.updates.length,2);
     assert.match(db.updates[0].sql,/status='Verified'/);
   } finally {
     if(oldContract===undefined) delete process.env.BLOCKCHAIN_CONTRACT_ADDRESS; else process.env.BLOCKCHAIN_CONTRACT_ADDRESS=oldContract;
