@@ -31,7 +31,8 @@ const ABI = [
   "event CreditsRetired(address indexed holder,uint256 indexed tokenId,uint256 amount,bytes32 indexed reference,address retiredBy)",
   "event TransferSingle(address indexed operator,address indexed from,address indexed to,uint256 id,uint256 value)",
   "event TransferBatch(address indexed operator,address indexed from,address indexed to,uint256[] ids,uint256[] values)",
-  "event ApprovalForAll(address indexed account,address indexed operator,bool approved)"
+  "event ApprovalForAll(address indexed account,address indexed operator,bool approved)",
+  "event PlatformPauseChanged(bool paused,address indexed changedBy)"
 ];
 
 const ROLE_NAMES = ["ADMIN_ROLE", "REVIEWER_ROLE", "ISSUER_ROLE", "MARKET_OPERATOR_ROLE", "RETIREMENT_OPERATOR_ROLE"];
