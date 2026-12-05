@@ -60,10 +60,6 @@ function App() {
   const [blockchainBusy, setBlockchainBusy] = useState(false);
   const [approvalOperatorAddress, setApprovalOperatorAddress] = useState("");
   const [delegatedTransfer, setDelegatedTransfer] = useState({ tokenId: "", buyerId: "", credits: "" });
-  const [blockchainStatus, setBlockchainStatus] = useState(null);
-  const [blockchainOperations, setBlockchainOperations] = useState([]);
-  const [blockchainRoles, setBlockchainRoles] = useState([]);
-  const [blockchainBusy, setBlockchainBusy] = useState(false);
 
   const [showForm, setShowForm] = useState(false);
   const [showMarketplace, setShowMarketplace] = useState(true);
