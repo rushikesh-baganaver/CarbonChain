@@ -47,3 +47,26 @@ main > h2 { text-align: center; margin-bottom: 18px; }
 .empty { text-align: center; padding: 30px; color: #687570; }
 @media (max-width: 800px) { .stats { grid-template-columns: 1fr 1fr; } .project-info { padding-right: 0; padding-top: 35px; } .status { top: 18px; right: 18px; } }
 @media (max-width: 560px) { .stats, .workflow-grid { grid-template-columns: 1fr; } main { padding: 0 12px 30px; } .section-header { align-items: flex-start; gap: 12px; flex-direction: column; } }
+
+
+/* Lifecycle status badges */
+.status.issued { background: #e4f0ff; color: #24558a; }
+.status.tokenized { background: #eee7fb; color: #60418e; }
+.status.retired { background: #e1f3e8; color: #216b40; }
+
+.prototype-note {
+  margin: 18px 0 0;
+  color: #65716d;
+  font-size: 13px;
+  line-height: 1.55;
+  text-align: center;
+}
+
+.section-note {
+  color: #65716d;
+  font-size: 13px;
+}
+
+@media (max-width: 560px) {
+  .section-note { line-height: 1.4; }
+}
