@@ -97,3 +97,19 @@ Set these in `server/.env`:
 The RPC provider must support standard `eth_chainId`, `web3_sha3`, and `eth_call` requests, including the EVM ecrecover precompile at address `0x0000000000000000000000000000000000000001`. No wallet private key is sent to the server. The signature proves ownership of the address for this challenge only; it is not a transaction signature and does not authorize contract writes.
 
 **Operational note:** wallet linking requires an RPC URL even when general blockchain status monitoring is disabled. For local development, run a Hardhat node and set the RPC URL to `http://127.0.0.1:8545` and chain ID to `31337`. The connected MetaMask account must use that same local network. Never point the Master Admin root wallet at a public network until contract review and the deployment plan are complete.
+
+## On-demand transaction receipt reconciliation
+
+The Master Admin control centre can ask the backend to reconcile locally recorded `SUBMITTED` transactions with the configured chain's receipts. The endpoint is:
+
+`POST /api/master-admin/blockchain/reconcile`
+
+It is read-only with respect to the blockchain. It does not send, replace or cancel a transaction. For each submitted record, the reconciler checks the configured chain ID, queries `eth_getTransactionReceipt`, validates the returned transaction hash and receipt fields, and compares the mined block with the latest block.
+
+- No receipt: transaction remains `SUBMITTED`.
+- Successful receipt with fewer than the required confirmations: transaction remains `SUBMITTED`.
+- Successful receipt with enough confirmations: transaction becomes `CONFIRMED`.
+- Mined receipt with status `0x0`: transaction becomes `FAILED` and records the block, gas used and failure status.
+- Chain mismatch or malformed RPC data: reconciliation stops with an error rather than changing the affected record.
+
+Configure `BLOCKCHAIN_CONFIRMATIONS` in `server/.env` (default is 1; use a larger value for a public test network). The Master Admin root is the only account allowed to run reconciliation. A reconciliation pass checks at most 100 submitted records. This is a receipt-status foundation; a production indexer will also need reorg handling, finality policy, retry scheduling and event-to-project reconciliation.
