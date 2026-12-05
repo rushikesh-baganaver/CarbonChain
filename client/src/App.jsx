@@ -328,6 +328,20 @@ function App() {
     else setCancellationRecords([]);
   }, [currentUser?.id, currentUser?.role]);
 
+  useEffect(() => {
+    if (!currentUser) return undefined;
+    // Keep independently logged-in accounts in sync after trades or admin actions.
+    const syncLiveData = () => {
+      fetchNotifications();
+      fetchStats();
+      fetchTrades();
+      fetchPortfolio();
+      if (["admin", "master_admin", "reviewer"].includes(currentUser.role)) fetchAdminPortfolio();
+    };
+    const timer = window.setInterval(syncLiveData, 8000);
+    return () => window.clearInterval(timer);
+  }, [currentUser?.id, currentUser?.role]);
+
   // =====================================================
   // FORM
   // =====================================================
@@ -828,6 +842,16 @@ function App() {
             <p>
               {stats.creditsRetired} tCO₂e
             </p>
+          </div>
+
+          <div className="card">
+            <h3>Completed Purchases</h3>
+            <p>{stats.completedTransactions || 0}</p>
+          </div>
+
+          <div className="card">
+            <h3>Trading Volume</h3>
+            <p>₹{Number(stats.transactionVolume || 0).toLocaleString("en-IN")}</p>
           </div>
 
         </div>
