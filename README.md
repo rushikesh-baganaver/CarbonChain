@@ -68,7 +68,7 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 - The browser stores the bearer session token in local storage. For production, move to secure HttpOnly cookies, add CSRF protections, rate limiting, email verification, password reset, monitoring, and a security review.
 - The first registered account is assigned the protected `master_admin` role. Every later public registration receives the `user` role. Only the master administrator can promote users to `admin` or demote admins back to `user`. Normal users receive personal dashboards; admins receive platform-wide project-review and transaction dashboards; the master administrator also receives account and role management.
 - Legacy projects without an owner and the original demo buyer's portfolio, trade, and retirement records are assigned to the first registered account created after this migration.
-- Purchases transfer credits between seller and buyer portfolio balances and update both users' trade histories in the local SQLite database. They are not blockchain transactions.
+- In prototype mode, purchases update SQLite balances. When blockchain mode is explicitly enabled, the app uses ERC-1155 wallet transfers and reconciles confirmed receipts. No INR payment or escrow is processed on-chain or by this prototype.
 - The Python service screens submission completeness and passes suitable submissions to a human reviewer. The human approval action is still manual. No automated measurement or independent verification of environmental impact is implemented.
 - Project evidence is stored as text in the current project form; automated document, image, satellite, or sensor evidence assessment is not implemented.
 - The prototype's statistics and sample project values are demonstration data, not independently verified environmental claims.
@@ -83,10 +83,10 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 | Database | SQLite, better-sqlite3 | Implemented |
 | Version control | Git, GitHub | Used |
 | Evidence-screening service | Python, FastAPI | Integrated preliminary completeness screening |
-| Smart contracts | Solidity | Planned |
-| Blockchain development | Hardhat | Planned |
-| Wallet connection | MetaMask | Planned |
-| Blockchain network | Ethereum-compatible test network | Planned |
+| Smart contracts | Solidity, OpenZeppelin ERC-1155 | Implemented, not deployed |
+| Blockchain development | Hardhat | Contract and test suite added; execution pending CI |
+| Wallet connection | Injected EVM wallet / MetaMask | Wallet verification and transaction UI implemented |
+| Blockchain network | EVM-compatible RPC | Not configured or deployed |
 
 ## 4. Project structure
 
@@ -117,12 +117,12 @@ CarbonChain/
 └── package-lock.json
 ```
 
-The Python evidence-screening service is in `oracle/` and is called by the Express backend. The Solidity contract folder will be added when blockchain development begins.
+The Python evidence-screening service is in `oracle/`. The ERC-1155 contract and Hardhat suite are in `blockchain/`. The Express blockchain adapter, wallet-verification routes, transaction intents and receipt reconciliation are in `server/blockchain.js` and `server/blockchain-routes.js`.
 
 ## 5. Run the project locally
 
 ### Requirements
-- Node.js 18.17 or newer and npm
+- Node.js 22 or newer and npm
 - Python 3.10 or newer and pip
 - Git
 
@@ -278,23 +278,32 @@ credit issuance     issuance
 
 This is a proposed design, not a description of an implemented Python service. The Oracle still needs to be designed, developed, tested, and connected to the backend.
 
-## 8. Planned blockchain integration
-The first Solidity implementation now lives in `blockchain/`. It includes an ERC-1155 carbon-credit contract, Master Admin-only operational-role delegation and revocation, issuance, wallet transfers, retirement burns, emergency pause controls, and a Hardhat test suite.
+## 8. Blockchain integration status
 
-The contract is not yet connected to the Express/SQLite application and has not been deployed. Testnet RPC configuration, contract address, wallet verification, transaction persistence, marketplace settlement, and event reconciliation remain future integration work.
+The feature branch now contains an initial integrated blockchain workflow:
 
-The planned next blockchain stage includes:
-- A backend chain adapter with strict chain-ID and contract-address validation.
-- Persistent transaction intents and transaction hashes.
-- Marketplace settlement/escrow design and ERC-1155 transfer reconciliation.
-- On-chain retirement reconciliation with the existing administrator-reviewed retirement workflow.
-- Wallet connection through MetaMask.
+- ERC-1155 project-batch token contract with whole-credit token quantities.
+- One immutable Master Admin root. Only this address can delegate or revoke operational roles or pause/unpause the contract.
+- Operational roles for Admin, Reviewer, Issuer, Market Operator and Retirement Operator. On-chain role delegation is separate from application account roles.
+- Wallet ownership verification using short-lived signed challenges. The server never receives or stores wallet private keys.
+- Master Admin role-change transaction intents and a UI to grant/revoke roles from the root wallet.
+- Issuance intents that mint to the verified project-owner wallet. SQLite token balances are created only after the expected `CreditsIssued` event is confirmed.
+- ERC-1155 marketplace transfer intents. Seller wallet signatures are supported; delegated operators require both Master Admin role delegation and the holder's explicit ERC-1155 approval.
+- Retirement approval followed by a holder-signed burn, or a delegated burn requiring holder approval. Portfolio and retirement records are changed only after the expected `CreditsRetired` event is confirmed.
+- Transaction hashes, chain IDs, block numbers and event log indexes are persisted for reconciliation.
+- Emergency pause/unpause controls and a pending-operation wallet UI.
 
-These features must not be described as integrated or deployed until the contracts, tests, and application integration are present and working.
+### Still not deployed or production-ready
+
+Blockchain activation remains **off by default**. No RPC endpoint, network, contract address or wallet has been configured, and no public testnet or mainnet transaction has been sent. The backend checks chain ID, contract code, contract root and receipt events when configured.
+
+The marketplace transfers ownership only. It does not provide paid escrow, INR settlement, refunds, dispute handling or payment-provider integration. The demo price and trade ledger are not proof that money changed hands. The contract and backend have not yet passed a full independent security audit. ERC-1155 credits currently use whole-number units.
+
+Before testnet use: install dependencies, run the contract and backend tests, review the contract and API, deploy only to a chosen test network, verify the deployed bytecode and immutable Master Admin address, then configure the server using `server/.env.blockchain.example`. Never place a wallet private key or seed phrase in the server or repository.
 
 ## 9. Automated repository checks
 
-GitHub Actions runs the Python Oracle unit tests, checks backend JavaScript syntax, installs frontend dependencies, and builds the React frontend on pushes and pull requests to `main`.
+GitHub Actions checks the Python Oracle, backend JavaScript syntax and backend tests, compiles/tests the Solidity contract, and builds the React frontend.
 
 ## 10. Project limitations and responsible use
 
