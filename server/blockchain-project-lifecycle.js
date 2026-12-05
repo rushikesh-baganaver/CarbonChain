@@ -166,4 +166,14 @@ async function confirmLifecycleTransaction(db,transaction,receipt,request=rpcReq
   throw new Error("Unsupported project lifecycle transaction operation.");
 }
 
-module.exports={prepareProjectVerification,prepareCreditIssuance,verifyLifecycleTransaction,readProject,selector,confirmLifecycleTransaction,word,addressWord,bytes32};
+function markLifecycleTransactionFailed(db,transaction) {
+  if(transaction.operation==="PROJECT_VERIFICATION") {
+    db.prepare("UPDATE projects SET blockchainVerificationStatus='FAILED' WHERE id=? AND blockchainVerificationTx IS NULL").run(Number(transaction.projectId));
+  } else if(transaction.operation==="CREDIT_ISSUANCE") {
+    db.prepare("UPDATE projects SET blockchainIssuanceStatus='FAILED' WHERE id=? AND blockchainIssuanceTx IS NULL").run(Number(transaction.projectId));
+  } else if(transaction.operation==="PROJECT_REGISTRATION") {
+    db.prepare("UPDATE projects SET blockchainRegistrationStatus='FAILED' WHERE id=? AND blockchainRegistrationTx=?").run(Number(transaction.projectId),transaction.transactionHash);
+  }
+}
+
+module.exports={prepareProjectVerification,prepareCreditIssuance,verifyLifecycleTransaction,readProject,selector,confirmLifecycleTransaction,markLifecycleTransactionFailed,word,addressWord,bytes32};
