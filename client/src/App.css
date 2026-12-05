@@ -122,3 +122,19 @@ main > h2 { text-align: center; margin-bottom: 18px; }
 .assessment-ready { color: #216b40; font-weight: 700; }
 .assessment-incomplete { color: #9a5b16; font-weight: 700; }
 .screen-btn { background: #356f8d; }
+
+
+/* Account access and project editing */
+.auth-main { display: flex; justify-content: center; align-items: flex-start; padding-top: 48px; }
+.auth-card { width: min(100%, 460px); background: #fff; border: 1px solid #d8dfdc; border-radius: 12px; padding: 30px; box-shadow: 0 8px 28px #0000000d; }
+.auth-card h2 { margin: 0 0 10px; text-align: center; }
+.auth-card > p { color: #65716d; text-align: center; line-height: 1.5; margin-bottom: 24px; }
+.auth-card label { display: block; font-weight: 700; margin: 14px 0 6px; }
+.auth-card input { width: 100%; padding: 12px; border: 1px solid #cbd5d1; border-radius: 6px; }
+.auth-card .submit-btn { width: 100%; margin-top: 22px; padding: 12px; }
+.auth-switch { display: block; width: 100%; border: 0; background: transparent; color: #2369a8; padding: 14px 4px 0; }
+.auth-hint { display: block; color: #65716d; margin-top: 8px; }
+.demo-user-control button, .edit-btn { border: 0; border-radius: 6px; padding: 8px 12px; color: white; background: #356f8d; }
+.edit-btn:hover, .demo-user-control button:hover { opacity: .9; }
+.project-actions .edit-btn { background: #356f8d; }
+@media (max-width: 560px) { .auth-card { padding: 22px; } .auth-main { padding-top: 24px; } }
