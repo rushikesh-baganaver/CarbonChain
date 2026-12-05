@@ -1686,7 +1686,7 @@ function App() {
                                 : "Run Evidence Screening"}
                           </button>}
 
-                          {project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && (["reviewer", "admin", "master_admin"].includes(currentUser.role)) && (
+                          {project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && project.blockchainRegistrationStatus === "CONFIRMED" && (["reviewer", "admin", "master_admin"].includes(currentUser.role)) && (
                             <button
                               className="verify-btn"
                               disabled={actionId === `chain-verification-${project.id}`}
