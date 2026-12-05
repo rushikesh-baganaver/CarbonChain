@@ -69,6 +69,6 @@ async function verifyProjectRegistrationTransaction(db, { actorId, projectId, tr
       Number(BigInt(tx.chainId || "0x"+chainId.toString(16))) !== chainId) throw new Error("Transaction sender, contract, network or calldata does not match the prepared project registration.");
   return { transactionHash:hash, operation:"PROJECT_REGISTRATION", projectId:Number(projectId), chainId,
     fromAddress:pending.fromAddress, toAddress:contractAddress, payloadHash:pending.payloadHash,
-    idempotencyKey:"project-registration-"+projectId+"-"+hash.toLowerCase(), createdBy:Number(actorId), projectRef:pending.projectRef };
+    idempotencyKey:"project-registration-"+projectId+"-"+hash.toLowerCase(), createdBy:Number(actorId), projectRef:pending.projectRef, intentId:Number(pending.id) };
 }
 module.exports = { encodeRegisterProject, prepareProjectRegistration, verifyProjectRegistrationTransaction, rpcRequest };
