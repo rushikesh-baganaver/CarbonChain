@@ -87,7 +87,7 @@ async function reconcileSubmittedTransactions(db, { minConfirmations, onConfirme
       continue;
     }
     if (typeof onConfirmed === "function") {
-      onConfirmed(db, transaction, receipt);
+      await onConfirmed(db, transaction, receipt);
     }
     transitionTransaction(db, transaction.id, "CONFIRMED", {
       blockNumber: receiptBlock.toString(),
