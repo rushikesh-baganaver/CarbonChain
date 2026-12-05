@@ -226,6 +226,43 @@ db.prepare(`
   )
 `).run();
 
+// Cancellation is a soft-delete: transaction, retirement, and notification history
+// remains available for audit after a project leaves the active platform.
+addColumnIfMissing("projects", "cancelledAt", "TEXT");
+addColumnIfMissing("projects", "cancelledBy", "INTEGER REFERENCES users(id)");
+addColumnIfMissing("projects", "cancellationReason", "TEXT");
+
+db.prepare(`
+  CREATE TABLE IF NOT EXISTS project_cancellation_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    projectId INTEGER NOT NULL,
+    cancelledBy INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    portfolioSnapshotJson TEXT NOT NULL,
+    tradeCount INTEGER NOT NULL DEFAULT 0,
+    retirementCount INTEGER NOT NULL DEFAULT 0,
+    cancelledAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(projectId) REFERENCES projects(id),
+    FOREIGN KEY(cancelledBy) REFERENCES users(id)
+  )
+`).run();
+
+db.prepare(`
+  CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    userId INTEGER NOT NULL,
+    projectId INTEGER,
+    tokenId TEXT,
+    type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    isRead INTEGER NOT NULL DEFAULT 0,
+    createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(userId) REFERENCES users(id)
+  )
+`).run();
+db.prepare("CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(userId, isRead, id DESC)").run();
+
 
 // Seed demo projects only when the projects table is empty.
 const projectCount = db.prepare("SELECT COUNT(*) AS count FROM projects").get().count;
@@ -459,7 +496,7 @@ app.get("/api/stats", requireAuth, (req, res) => {
         COALESCE(SUM(issuedCredits), 0) AS creditsIssued,
         COALESCE(SUM(retiredCredits), 0) AS creditsRetired,
         COALESCE(SUM(tokenizedCredits), 0) AS tokenizedCredits
-      FROM projects ${isReviewer ? "" : "WHERE ownerId = ?"}
+      FROM projects ${isReviewer ? "WHERE status <> 'Cancelled'" : "WHERE ownerId = ? AND status <> 'Cancelled'"}
     `;
     const stats = isReviewer ? db.prepare(query).get() : db.prepare(query).get(req.user.id);
     res.json({ ...stats, verifiedProjects: stats.verifiedProjects || 0 });
@@ -673,7 +710,7 @@ app.get("/api/marketplace", (req, res) => {
       SELECT c.id,c.tokenId,c.totalCredits,c.availableCredits,c.pricePerCredit,c.status,
              p.id AS projectId,p.name,p.type,p.location,p.description
       FROM carbon_credits c JOIN projects p ON p.id = c.projectId
-      WHERE c.availableCredits > 0 ORDER BY c.id ASC
+      WHERE c.availableCredits > 0 AND p.status <> 'Cancelled' ORDER BY c.id ASC
     `).all());
   } catch (error) {
     return errorResponse(res, error, "Failed to fetch marketplace.");
@@ -846,8 +883,8 @@ app.post("/api/retirement-requests", requireAuth, (req, res) => {
     if (!holding || Number(holding.creditsOwned)<quantity) return res.status(400).json({ message: "You do not own enough credits to request retirement." });
     const pending = db.prepare("SELECT id FROM retirement_requests WHERE userId=? AND tokenId=? AND status='Pending'").get(req.user.id,tokenId);
     if (pending) return res.status(409).json({ message: "You already have a pending request for this token." });
-    const token = db.prepare("SELECT * FROM carbon_credits WHERE tokenId=?").get(tokenId);
-    if (!token) return res.status(404).json({ message: "Carbon token not found." });
+    const token = db.prepare("SELECT c.*,p.status AS projectStatus FROM carbon_credits c JOIN projects p ON p.id=c.projectId WHERE c.tokenId=?").get(tokenId);
+    if (!token || token.projectStatus === "Cancelled") return res.status(404).json({ message: "This project is no longer active." });
     const result = db.prepare("INSERT INTO retirement_requests (userId,tokenId,projectId,credits,reason) VALUES (?,?,?,?,?)").run(req.user.id,tokenId,token.projectId,quantity,reason);
     return res.status(201).json({ message: "Retirement request submitted for admin review.", requestId: result.lastInsertRowid });
   } catch (error) { return errorResponse(res,error,"Failed to submit retirement request."); }
@@ -917,37 +954,104 @@ app.get("/api/retirements", requireAuth, (req, res) => {
 });
 
 // ======================================================
-// PROTECTED PROJECT DELETION
+// PROJECT CANCELLATION AND SAFE DELETION
 // ======================================================
 
+// Staff cancellation is a soft-delete. It removes the project from active
+// listings while preserving every original trade and retirement record.
+// Active portfolio balances are cleared with compensating ledger entries.
 app.delete("/api/projects/:id", requireAuth, (req, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
-    const project = getOwnedProject(id, req.user.id);
+    const isAdmin = ["admin", "master_admin"].includes(req.user.role);
+    const project = isAdmin
+      ? db.prepare("SELECT * FROM projects WHERE id = ?").get(id)
+      : getOwnedProject(id, req.user.id);
     if (!project) return res.status(404).json({ message: "Project not found." });
+    if (project.status === "Cancelled") return res.status(409).json({ message: "This project has already been cancelled." });
 
-    const history = db.prepare(`
-      SELECT
-        (SELECT COUNT(*) FROM trades t JOIN carbon_credits c ON c.tokenId = t.tokenId WHERE c.projectId = ?) AS tradeCount,
-        (SELECT COUNT(*) FROM retirements WHERE projectId = ?) AS retirementCount,
-        (SELECT COUNT(*) FROM portfolio pf JOIN carbon_credits c ON c.tokenId = pf.tokenId WHERE c.projectId = ?) AS portfolioCount,
-        (SELECT COUNT(*) FROM oracle_assessments WHERE projectId = ?) AS assessmentCount,
-        (SELECT COUNT(*) FROM retirement_requests WHERE projectId = ?) AS retirementRequestCount
-    `).get(id, id, id, id, id);
-
-    if (history.tradeCount > 0 || history.retirementCount > 0 || history.portfolioCount > 0 || history.assessmentCount > 0 || history.retirementRequestCount > 0) {
-      return res.status(409).json({
-        message: "This project cannot be deleted because it has transaction, portfolio, retirement, retirement-request, or evidence-screening history.",
-        history
-      });
+    if (!isAdmin) {
+      const history = db.prepare(`
+        SELECT
+          (SELECT COUNT(*) FROM trades t JOIN carbon_credits c ON c.tokenId=t.tokenId WHERE c.projectId=?) AS tradeCount,
+          (SELECT COUNT(*) FROM retirements WHERE projectId=?) AS retirementCount,
+          (SELECT COUNT(*) FROM portfolio pf JOIN carbon_credits c ON c.tokenId=pf.tokenId WHERE c.projectId=? AND pf.creditsOwned>0) AS portfolioCount,
+          (SELECT COUNT(*) FROM oracle_assessments WHERE projectId=?) AS assessmentCount,
+          (SELECT COUNT(*) FROM retirement_requests WHERE projectId=?) AS retirementRequestCount
+      `).get(id,id,id,id,id);
+      if (history.tradeCount || history.retirementCount || history.portfolioCount || history.assessmentCount || history.retirementRequestCount) {
+        return res.status(409).json({ message: "Projects with review, credit, or transaction history can only be cancelled by an administrator.", history });
+      }
+      db.prepare("DELETE FROM projects WHERE id=?").run(id);
+      return res.json({ message: "Project deleted successfully." });
     }
 
-    db.prepare("DELETE FROM projects WHERE id = ?").run(id);
-    res.json({ message: "Project deleted successfully." });
+    const reason = String(req.body.reason || "").trim().slice(0,500);
+    if (reason.length < 5) return res.status(400).json({ message: "Provide a cancellation reason of at least 5 characters." });
+
+    const tokens = db.prepare("SELECT tokenId,pricePerCredit FROM carbon_credits WHERE projectId=?").all(id);
+    const tradeCount = db.prepare("SELECT COUNT(*) AS count FROM trades WHERE tokenId IN (SELECT tokenId FROM carbon_credits WHERE projectId=?)").get(id).count;
+    const retirementCount = db.prepare("SELECT COUNT(*) AS count FROM retirements WHERE projectId=?").get(id).count;
+    const portfolioRows = db.prepare(`
+      SELECT pf.userId,pf.tokenId,pf.creditsOwned,pf.totalSpent,u.username
+      FROM portfolio pf JOIN carbon_credits c ON c.tokenId=pf.tokenId
+      JOIN users u ON u.id=pf.userId WHERE c.projectId=? AND (pf.creditsOwned>0 OR pf.totalSpent>0)
+    `).all(id);
+    const involved = new Map();
+    if (project.ownerId) involved.set(Number(project.ownerId), { role: "project owner", username: null });
+    for (const row of portfolioRows) involved.set(Number(row.userId), { role: Number(row.userId)===Number(project.ownerId) ? "project owner and holder" : "credit holder", username: row.username });
+    const tradeUsers = db.prepare("SELECT DISTINCT userId FROM trades WHERE tokenId IN (SELECT tokenId FROM carbon_credits WHERE projectId=?) AND userId IS NOT NULL").all(id);
+    for (const row of tradeUsers) if (!involved.has(Number(row.userId))) involved.set(Number(row.userId), { role: "buyer or seller", username: null });
+
+    const cancel = db.transaction(() => {
+      const snapshot = portfolioRows.map(({userId,tokenId,creditsOwned,totalSpent}) => ({userId,tokenId,creditsOwned,totalSpent}));
+      for (const row of portfolioRows) {
+        // This compensating entry reverses the active balance, not immutable
+        // retirement records. No real-money payment processor exists.
+        db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,type) VALUES (?,?,?,?,?,'PROJECT_CANCELLATION_REVERSAL')")
+          .run(row.userId,row.tokenId,-Number(row.creditsOwned),Number(tokens.find(t=>t.tokenId===row.tokenId)?.pricePerCredit||0),-Number(row.totalSpent||0));
+        db.prepare("UPDATE portfolio SET creditsOwned=0,totalSpent=0 WHERE userId=? AND tokenId=?").run(row.userId,row.tokenId);
+      }
+      for (const token of tokens) {
+        db.prepare("UPDATE carbon_credits SET availableCredits=0,status='Cancelled' WHERE tokenId=?").run(token.tokenId);
+      }
+      db.prepare("UPDATE retirement_requests SET status='Cancelled',reviewedBy=?,reviewNote=?,reviewedAt=CURRENT_TIMESTAMP WHERE projectId=? AND status='Pending'")
+        .run(req.user.id,reason,id);
+      db.prepare("UPDATE projects SET status='Cancelled',cancelledAt=CURRENT_TIMESTAMP,cancelledBy=?,cancellationReason=? WHERE id=?")
+        .run(req.user.id,reason,id);
+      db.prepare("INSERT INTO project_cancellation_audit (projectId,cancelledBy,reason,portfolioSnapshotJson,tradeCount,retirementCount) VALUES (?,?,?,?,?,?)")
+        .run(id,req.user.id,reason,JSON.stringify(snapshot),tradeCount,retirementCount);
+      for (const [userId, details] of involved.entries()) {
+        db.prepare("INSERT INTO notifications (userId,projectId,type,title,message) VALUES (?,?,?,?,?)")
+          .run(userId,id,"PROJECT_CANCELLED","Project cancelled: "+project.name,
+            "An administrator cancelled this project. Any active credits associated with it were removed from your portfolio and a reversal entry was added to your transaction history. Existing completed retirement records remain permanent. Reason: "+reason+" No real-money payment was processed by this prototype.");
+      }
+    });
+    cancel();
+    return res.json({
+      message: "Project cancelled. Marketplace availability was removed, active holder balances were reversed, and affected accounts were notified. Completed retirement records remain permanent.",
+      projectId:id, notifiedAccounts:involved.size, tradeCount, retirementCount
+    });
   } catch (error) {
-    return errorResponse(res, error, "Failed to delete project.");
+    return errorResponse(res,error,"Failed to cancel project and reverse its active credit balances.");
   }
+});
+
+// User notifications, including project-cancellation and balance-reversal notices.
+app.get("/api/notifications", requireAuth, (req,res) => {
+  try {
+    const notifications=db.prepare("SELECT * FROM notifications WHERE userId=? ORDER BY id DESC LIMIT 100").all(req.user.id);
+    const unread=db.prepare("SELECT COUNT(*) AS count FROM notifications WHERE userId=? AND isRead=0").get(req.user.id).count;
+    return res.json({notifications,unread});
+  } catch(error) { return errorResponse(res,error,"Failed to load notifications."); }
+});
+app.patch("/api/notifications/:id/read", requireAuth, (req,res) => {
+  const id=Number(req.params.id);
+  if(!Number.isInteger(id)||id<=0) return res.status(400).json({message:"Invalid notification ID."});
+  const result=db.prepare("UPDATE notifications SET isRead=1 WHERE id=? AND userId=?").run(id,req.user.id);
+  if(!result.changes) return res.status(404).json({message:"Notification not found."});
+  return res.json({message:"Notification marked as read."});
 });
 
 // NOTE: The unsafe project-wide retirement endpoint has deliberately been removed.
