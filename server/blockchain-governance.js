@@ -54,9 +54,17 @@ function establishMasterAdminRoot(db) {
     if (!root || root.role !== "master_admin" || !root.email) {
       throw new Error("Master Admin root account integrity check failed. Startup halted to protect system authority.");
     }
+    const additionalRoots = db.prepare("SELECT id FROM users WHERE role = 'master_admin' AND email IS NOT NULL AND id <> ?").all(existing.rootUserId);
+    if (additionalRoots.length) {
+      throw new Error("Multiple Master Admin accounts detected. Startup halted because CarbonChain permits exactly one root authority.");
+    }
     return root;
   }
-  const root = db.prepare("SELECT id, role, email FROM users WHERE role = 'master_admin' AND email IS NOT NULL ORDER BY id ASC LIMIT 1").get();
+  const roots = db.prepare("SELECT id, role, email FROM users WHERE role = 'master_admin' AND email IS NOT NULL ORDER BY id ASC").all();
+  if (roots.length > 1) {
+    throw new Error("Multiple Master Admin accounts detected. Startup halted because CarbonChain permits exactly one root authority.");
+  }
+  const root = roots[0] || null;
   if (!root) return null;
   db.prepare("INSERT INTO master_admin_guard (id, rootUserId) VALUES (1, ?)").run(root.id);
   return root;
