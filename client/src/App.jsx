@@ -59,6 +59,7 @@ function App() {
   const [blockchainRoles, setBlockchainRoles] = useState([]);
   const [blockchainBusy, setBlockchainBusy] = useState(false);
   const [approvalOperatorAddress, setApprovalOperatorAddress] = useState("");
+  const [delegatedTransfer, setDelegatedTransfer] = useState({ tokenId: "", buyerId: "", credits: "" });
   const [blockchainStatus, setBlockchainStatus] = useState(null);
   const [blockchainOperations, setBlockchainOperations] = useState([]);
   const [blockchainRoles, setBlockchainRoles] = useState([]);
@@ -467,6 +468,23 @@ function App() {
       const { txHash, result: confirmed } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
       await fetchBlockchain();
       alert((enabled ? "Permission delegated." : "Permission revoked.") + " " + txHash);
+    } catch (error) { alert(error.message); }
+    finally { setBlockchainBusy(false); }
+  };
+
+  const executeDelegatedMarketTransfer = async () => {
+    try {
+      setBlockchainBusy(true);
+      const response = await apiFetch(API_URL + "/blockchain/marketplace/delegated-transfer-intents", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tokenId: delegatedTransfer.tokenId, buyerId: Number(delegatedTransfer.buyerId), credits: Number(delegatedTransfer.credits) }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Could not prepare delegated market transfer.");
+      const { txHash } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
+      setDelegatedTransfer({ tokenId: "", buyerId: "", credits: "" });
+      await Promise.all([fetchBlockchain(), refreshData()]);
+      alert("Delegated ERC-1155 transfer confirmed. " + txHash);
     } catch (error) { alert(error.message); }
     finally { setBlockchainBusy(false); }
   };
@@ -1261,6 +1279,16 @@ function App() {
             {blockchainOperations.length === 0 ? <p>No pending operations for this account.</p> : <div className="table-wrap"><table><thead><tr><th>Operation</th><th>ID</th><th>Signing wallet</th><th>Action</th></tr></thead><tbody>
               {blockchainOperations.map(op=><tr key={op.id}><td>{op.operationType.replaceAll("_"," ")}</td><td>#{op.id}</td><td><code>{op.transaction?.from}</code></td><td><button type="button" onClick={()=>executeBlockchainOperation(op.id)} disabled={blockchainBusy}>Review & sign</button></td></tr>)}
             </tbody></table></div>}
+            {isStaff && blockchainStatus?.enabled && (
+              <div className="approval-box">
+                <h3>Delegated marketplace transfer</h3>
+                <p>Requires MARKET_OPERATOR_ROLE and the seller's prior setApprovalForAll approval. The operator wallet signs the transfer; payment remains outside CarbonChain.</p>
+                <input value={delegatedTransfer.tokenId} onChange={event=>setDelegatedTransfer({...delegatedTransfer,tokenId:event.target.value})} placeholder="CarbonChain token ID (CC-...)" />
+                <input value={delegatedTransfer.buyerId} onChange={event=>setDelegatedTransfer({...delegatedTransfer,buyerId:event.target.value})} placeholder="Buyer account ID" inputMode="numeric" />
+                <input value={delegatedTransfer.credits} onChange={event=>setDelegatedTransfer({...delegatedTransfer,credits:event.target.value})} placeholder="Whole credits to transfer" inputMode="numeric" />
+                <button type="button" onClick={executeDelegatedMarketTransfer} disabled={blockchainBusy || !delegatedTransfer.tokenId || !delegatedTransfer.buyerId || !delegatedTransfer.credits}>Prepare & execute delegated transfer</button>
+              </div>
+            )}
             {isMasterAdmin && <>
               <hr /><div className="section-header"><h3>Master Admin contract controls</h3></div>
               <p>Only the immutable Master Admin root wallet can delegate or revoke on-chain roles. Admins and Reviewers cannot alter this authority.</p>
