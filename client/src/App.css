@@ -155,3 +155,9 @@ main > h2 { text-align: center; margin-bottom: 18px; }
 .master-admin-label { color: #17633d; font-size: .82rem; }
 .admin-user-row button { border: 0; border-radius: 6px; padding: 8px 12px; background: #356f8d; color: #fff; cursor: pointer; }
 @media (max-width: 650px) { .admin-user-row { align-items: flex-start; flex-wrap: wrap; } .admin-users-section .section-header { align-items: flex-start; flex-direction: column; } }
+
+
+/* Staff dashboard project ownership context */
+.project-owner { color: #52605b; font-size: .9rem; overflow-wrap: anywhere; }
+.admin-portfolio-section .stats { margin: 16px 0; }
+.admin-portfolio-section .section-header > div { min-width: 0; }
