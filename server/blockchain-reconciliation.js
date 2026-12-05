@@ -36,7 +36,7 @@ async function rpc(method, params) {
   }
 }
 
-async function reconcileSubmittedTransactions(db, { minConfirmations, onConfirmed } = {}) {
+async function reconcileSubmittedTransactions(db, { minConfirmations, onConfirmed, onFailed } = {}) {
   const configuredChain = String(process.env.BLOCKCHAIN_CHAIN_ID || "").trim();
   if (!configuredChain) throw new Error("BLOCKCHAIN_CHAIN_ID must be configured before transaction reconciliation.");
   const expectedChainId = Number(configuredChain);
@@ -83,6 +83,7 @@ async function reconcileSubmittedTransactions(db, { minConfirmations, onConfirme
         gasUsed: gasUsed.toString(),
         receiptStatus
       });
+      if (typeof onFailed === "function") await onFailed(db, transaction, receipt);
       summary.failed += 1;
       continue;
     }
