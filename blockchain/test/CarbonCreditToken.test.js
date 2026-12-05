@@ -43,6 +43,20 @@ describe("CarbonCreditToken", function () {
       .to.be.revertedWithCustomError(token, "MasterAdminOnly");
   });
 
+  it("requires the Master Admin to set an exact issuance cap before minting", async function () {
+    const { token, master, issuer, alice } = await deployFixture();
+    await token.connect(master).setOperationalRole(issuer.address, await token.ISSUER_ROLE(), true);
+    await expect(token.connect(issuer).issueCredits(alice.address, 1002, 10))
+      .to.be.revertedWithCustomError(token, "IssuanceCapNotSet");
+    await expect(token.connect(issuer).setProjectIssuanceCap(1002, 10))
+      .to.be.reverted;
+    await token.connect(master).setProjectIssuanceCap(1002, 10);
+    await expect(token.connect(issuer).issueCredits(alice.address, 1002, 11))
+      .to.be.revertedWithCustomError(token, "IssuanceAmountMustMatchCap");
+    await token.connect(issuer).issueCredits(alice.address, 1002, 10);
+    expect(await token["totalSupply(uint256)"](1002)).to.equal(10);
+  });
+
   it("allows delegated issuers to mint and records supply", async function () {
     const { token, master, issuer, alice } = await deployFixture();
     await token.connect(master).setOperationalRole(issuer.address, await token.ISSUER_ROLE(), true);
@@ -55,6 +69,7 @@ describe("CarbonCreditToken", function () {
   it("prevents a delegated issuer from minting a second batch for the same project token ID", async function () {
     const { token, master, issuer, alice, bob } = await deployFixture();
     await token.connect(master).setOperationalRole(issuer.address, await token.ISSUER_ROLE(), true);
+    await token.connect(master).setProjectIssuanceCap(1001, 25);
     await token.connect(issuer).issueCredits(alice.address, 1001, 25);
     await expect(token.connect(issuer).issueCredits(bob.address, 1001, 25))
       .to.be.revertedWithCustomError(token, "ProjectTokenAlreadyIssued");
@@ -64,6 +79,7 @@ describe("CarbonCreditToken", function () {
   it("supports normal wallet-to-wallet ERC-1155 transfers", async function () {
     const { token, master, issuer, alice, bob } = await deployFixture();
     await token.connect(master).setOperationalRole(issuer.address, await token.ISSUER_ROLE(), true);
+    await token.connect(master).setProjectIssuanceCap(1001, 25);
     await token.connect(issuer).issueCredits(alice.address, 1001, 25);
     await token.connect(alice).safeTransferFrom(alice.address, bob.address, 1001, 8, "0x");
     expect(await token.balanceOf(alice.address, 1001)).to.equal(17);
@@ -74,6 +90,7 @@ describe("CarbonCreditToken", function () {
     const { token, master, issuer, marketOperator, alice, bob } = await deployFixture();
     await token.connect(master).setOperationalRole(issuer.address, await token.ISSUER_ROLE(), true);
     await token.connect(master).setOperationalRole(marketOperator.address, await token.MARKET_OPERATOR_ROLE(), true);
+    await token.connect(master).setProjectIssuanceCap(1001, 25);
     await token.connect(issuer).issueCredits(alice.address, 1001, 25);
     await expect(token.connect(marketOperator).transferCreditsFrom(alice.address, bob.address, 1001, 4))
       .to.be.revertedWith("Holder approval required");
@@ -94,6 +111,7 @@ describe("CarbonCreditToken", function () {
   it("burns credits on retirement and prevents duplicate references", async function () {
     const { token, master, issuer, alice } = await deployFixture();
     await token.connect(master).setOperationalRole(issuer.address, await token.ISSUER_ROLE(), true);
+    await token.connect(master).setProjectIssuanceCap(1001, 25);
     await token.connect(issuer).issueCredits(alice.address, 1001, 25);
     const reference = ethers.id("CC-RET-0001");
     await expect(token.connect(alice).retireCredits(1001, 5, reference))
@@ -108,6 +126,7 @@ describe("CarbonCreditToken", function () {
     const { token, master, issuer, retireOperator, alice } = await deployFixture();
     await token.connect(master).setOperationalRole(issuer.address, await token.ISSUER_ROLE(), true);
     await token.connect(master).setOperationalRole(retireOperator.address, await token.RETIREMENT_OPERATOR_ROLE(), true);
+    await token.connect(master).setProjectIssuanceCap(1001, 25);
     await token.connect(issuer).issueCredits(alice.address, 1001, 25);
     const reference = ethers.id("CC-RET-0002");
     await expect(token.connect(retireOperator).retireCreditsFrom(alice.address, 1001, 5, reference))
@@ -120,6 +139,7 @@ describe("CarbonCreditToken", function () {
   it("allows Master Admin to pause transfers, issuance and retirement", async function () {
     const { token, master, issuer, alice, bob, stranger } = await deployFixture();
     await token.connect(master).setOperationalRole(issuer.address, await token.ISSUER_ROLE(), true);
+    await token.connect(master).setProjectIssuanceCap(1001, 25);
     await token.connect(issuer).issueCredits(alice.address, 1001, 25);
     await token.connect(master).pausePlatform();
     await expect(token.connect(alice).safeTransferFrom(alice.address, bob.address, 1001, 1, "0x"))
