@@ -98,6 +98,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       if(!chain.ROLE_NAMES.includes(role))return res.status(400).json({message:"Unsupported operational role."});
       const target=db.prepare("SELECT id,username,role FROM users WHERE id=? AND email IS NOT NULL").get(targetId);
       if(!target)return res.status(404).json({message:"Target account not found."});
+      if(!["admin","reviewer","master_admin"].includes(target.role))return res.status(403).json({message:"Only Admins, Reviewers or the Master Admin can receive delegated blockchain operational roles."});
       const targetWallet=walletFor(targetId);if(!targetWallet)return res.status(409).json({message:"Target user must verify a wallet first."});
       const data=chain.encodeRoleUpdate(targetWallet.address,role,enabled);
       const op=saveOp("ROLE_UPDATE",req.user.id,wallet.address,{targetId,targetAddress:targetWallet.address,role,enabled,data});
