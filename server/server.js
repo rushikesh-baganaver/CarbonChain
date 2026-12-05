@@ -367,6 +367,13 @@ function requireRole(...roles) {
   };
 }
 
+function requireMasterAdminRoot(req, res, next) {
+  if (!req.user || req.user.role !== "master_admin" || !isMasterAdminRoot(db, req.user.id)) {
+    return res.status(403).json({ message: "Only the protected Master Admin root account can perform this action." });
+  }
+  next();
+}
+
 function requireBlockchainPermission(permission) {
   return (req, res, next) => {
     if (!req.user || !hasBlockchainPermission(db, req.user.id, permission)) {
@@ -425,7 +432,7 @@ app.get("/api/blockchain/transactions", requireAuth, requireBlockchainPermission
 
 // Master Admin is the only authority that can grant or revoke delegated
 // blockchain permissions. No operational permission can grant governance power.
-app.get("/api/master-admin/blockchain/governance", requireAuth, requireRole("master_admin"), (req, res) => {
+app.get("/api/master-admin/blockchain/governance", requireAuth, requireMasterAdminRoot, (req, res) => {
   return res.json({
     rootUserId: db.prepare("SELECT rootUserId FROM master_admin_guard WHERE id = 1").get()?.rootUserId ?? null,
     permissions: BLOCKCHAIN_PERMISSIONS,
@@ -433,7 +440,7 @@ app.get("/api/master-admin/blockchain/governance", requireAuth, requireRole("mas
   });
 });
 
-app.post("/api/master-admin/blockchain/delegations", requireAuth, requireRole("master_admin"), (req, res) => {
+app.post("/api/master-admin/blockchain/delegations", requireAuth, requireMasterAdminRoot, (req, res) => {
   try {
     const result = grantDelegation(db, {
       actorId: req.user.id,
@@ -447,7 +454,7 @@ app.post("/api/master-admin/blockchain/delegations", requireAuth, requireRole("m
   }
 });
 
-app.delete("/api/master-admin/blockchain/delegations/:id", requireAuth, requireRole("master_admin"), (req, res) => {
+app.delete("/api/master-admin/blockchain/delegations/:id", requireAuth, requireMasterAdminRoot, (req, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid delegation ID." });
@@ -457,7 +464,7 @@ app.delete("/api/master-admin/blockchain/delegations/:id", requireAuth, requireR
   }
 });
 
-app.get("/api/master-admin/blockchain/audit", requireAuth, requireRole("master_admin"), (req, res) => {
+app.get("/api/master-admin/blockchain/audit", requireAuth, requireMasterAdminRoot, (req, res) => {
   const limit = Math.min(200, Math.max(1, Number.parseInt(req.query.limit, 10) || 50));
   const offset = Math.max(0, Number.parseInt(req.query.offset, 10) || 0);
   const rows = db.prepare(`
@@ -529,7 +536,7 @@ app.post("/api/auth/logout", requireAuth, (req, res) => {
   return res.json({ message: "Logged out successfully." });
 });
 // Only the original master administrator can view accounts or change admin privileges.
-app.get("/api/admin/users", requireAuth, requireRole("master_admin"), (req, res) => {
+app.get("/api/admin/users", requireAuth, requireMasterAdminRoot, (req, res) => {
   try {
     // Do not select createdAt here: older local databases may predate that column.
     const users = db.prepare("SELECT id, username, email, role FROM users WHERE email IS NOT NULL ORDER BY id ASC").all();
@@ -539,7 +546,7 @@ app.get("/api/admin/users", requireAuth, requireRole("master_admin"), (req, res)
   }
 });
 
-app.patch("/api/admin/users/:id/role", requireAuth, requireRole("master_admin"), (req, res) => {
+app.patch("/api/admin/users/:id/role", requireAuth, requireMasterAdminRoot, (req, res) => {
   const id = Number(req.params.id);
   const role = String(req.body.role || "");
   if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid user ID." });
@@ -1228,11 +1235,11 @@ function getLegacyDemoReferences(userId){return {
  owned_projects:db.prepare("SELECT COUNT(*) AS count FROM projects WHERE ownerId=?").get(userId).count,
  cancelled_projects:db.prepare("SELECT COUNT(*) AS count FROM projects WHERE cancelledBy=?").get(userId).count
 };}
-app.get("/api/master-admin/database/legacy-demo",requireAuth,requireRole("master_admin"),(req,res)=>{
+app.get("/api/master-admin/database/legacy-demo",requireAuth,requireMasterAdminRoot,(req,res)=>{
  const account=getLegacyDemoBuyer();if(!account)return res.json({account:null,references:null});
  res.json({account,references:getLegacyDemoReferences(account.id)});
 });
-app.delete("/api/master-admin/database/legacy-demo",requireAuth,requireRole("master_admin"),async(req,res)=>{
+app.delete("/api/master-admin/database/legacy-demo",requireAuth,requireMasterAdminRoot,async(req,res)=>{
  try{
   if(String(req.body.confirmation||"")!=="REMOVE DEMO BUYER")return res.status(400).json({message:"Confirmation phrase does not match."});
   const account=getLegacyDemoBuyer();if(!account)return res.status(404).json({message:"Legacy Demo Buyer account was not found."});
@@ -1260,10 +1267,10 @@ app.delete("/api/master-admin/database/legacy-demo",requireAuth,requireRole("mas
  }catch(error){console.error(error);return errorResponse(res,error,"Could not remove the legacy demo account. Changes were rolled back.");}
 });
 
-app.get("/api/master-admin/database/overview",requireAuth,requireRole("master_admin"),(req,res)=>{try{const tables=["users","projects","carbon_credits","portfolio","trades","retirement_requests","retirements","notifications","oracle_assessments","project_admin_audit","project_cancellation_audit","credit_price_history","sessions","data_reset_audit","blockchain_transactions","blockchain_role_delegations","blockchain_governance_audit","master_admin_guard"];const counts=countResetTables(tables);const backups=fs.existsSync(DATABASE_BACKUP_DIR)?fs.readdirSync(DATABASE_BACKUP_DIR).filter(n=>/^carbonchain-.*\.db$/.test(n)).sort().reverse().slice(0,20):[];res.json({counts,categories:Object.entries(RESET_CATEGORIES).map(([key,value])=>({key,label:value.label,description:value.description})),backups});}catch(error){return errorResponse(res,error,"Failed to read database overview.");}});
-app.post("/api/master-admin/database/preview",requireAuth,requireRole("master_admin"),(req,res)=>{try{const selected=Array.isArray(req.body.categories)?req.body.categories:[];if(!selected.length)return res.status(400).json({message:"Select at least one data category."});const counts=countResetTables(expandResetCategories(selected));res.json({selected,counts,totalRows:Object.values(counts).reduce((sum,value)=>sum+Number(value||0),0)});}catch(error){res.status(400).json({message:error.message});}});
-app.post("/api/master-admin/database/cleanup",requireAuth,requireRole("master_admin"),async(req,res)=>{try{const selected=Array.isArray(req.body.categories)?req.body.categories:[];if(!selected.length)return res.status(400).json({message:"Select at least one data category."});if(String(req.body.confirmation||"")!=="DELETE SELECTED DATA")return res.status(400).json({message:"Confirmation phrase does not match."});const tables=expandResetCategories(selected);fs.mkdirSync(DATABASE_BACKUP_DIR,{recursive:true});const backupFile="carbonchain-"+new Date().toISOString().replace(/[:.]/g,"-")+".db";await db.backup(path.join(DATABASE_BACKUP_DIR,backupFile));const result=db.transaction(()=>{const before=countResetTables(tables);const order=["sessions","retirement_requests","retirements","project_admin_audit","project_cancellation_audit","oracle_assessments","credit_price_history","notifications","trades","portfolio","carbon_credits","projects"];for(const table of order)if(tables.includes(table)){if(table==="sessions"&&selected.includes("otherAccounts"))db.prepare("DELETE FROM sessions WHERE userId<>?").run(req.user.id);else db.prepare('DELETE FROM "'+table+'"').run();}if(selected.includes("otherAccounts")){db.prepare("UPDATE projects SET ownerId=NULL, cancelledBy=NULL WHERE ownerId<>? OR ownerId IS NULL OR cancelledBy<>?").run(req.user.id,req.user.id);db.prepare("DELETE FROM users WHERE id<>? AND email IS NOT NULL").run(req.user.id);}const sequenceTables=tables.filter(name=>["trades","portfolio","retirement_requests","retirements","notifications","oracle_assessments","project_admin_audit","project_cancellation_audit","credit_price_history","carbon_credits","projects"].includes(name));if(sequenceTables.length)db.prepare("DELETE FROM sqlite_sequence WHERE name IN ("+sequenceTables.map(()=>"?").join(",")+")").run(...sequenceTables);const after=countResetTables(tables);db.prepare("INSERT INTO data_reset_audit (performedBy,mode,deletedCountsJson,backupFile) VALUES (?,?,?,?)").run(req.user.id,selected.join(","),JSON.stringify(before),backupFile);return{before,after};})();res.json({message:"Selected database data was cleared successfully. Application code and database structure were not changed.",backupFile,deletedCounts:result.before,remainingCounts:result.after});}catch(error){console.error("Database cleanup failed:",error);return errorResponse(res,error,"Database cleanup failed. The database transaction was rolled back.");}});
-app.get("/api/master-admin/database/backups/:name",requireAuth,requireRole("master_admin"),(req,res)=>{const name=path.basename(String(req.params.name||""));if(name!==req.params.name||!/^carbonchain-.*\.db$/.test(name))return res.status(400).json({message:"Invalid backup filename."});const backupPath=path.join(DATABASE_BACKUP_DIR,name);if(!fs.existsSync(backupPath))return res.status(404).json({message:"Backup not found."});res.download(backupPath,name);});
+app.get("/api/master-admin/database/overview",requireAuth,requireMasterAdminRoot,(req,res)=>{try{const tables=["users","projects","carbon_credits","portfolio","trades","retirement_requests","retirements","notifications","oracle_assessments","project_admin_audit","project_cancellation_audit","credit_price_history","sessions","data_reset_audit","blockchain_transactions","blockchain_role_delegations","blockchain_governance_audit","master_admin_guard"];const counts=countResetTables(tables);const backups=fs.existsSync(DATABASE_BACKUP_DIR)?fs.readdirSync(DATABASE_BACKUP_DIR).filter(n=>/^carbonchain-.*\.db$/.test(n)).sort().reverse().slice(0,20):[];res.json({counts,categories:Object.entries(RESET_CATEGORIES).map(([key,value])=>({key,label:value.label,description:value.description})),backups});}catch(error){return errorResponse(res,error,"Failed to read database overview.");}});
+app.post("/api/master-admin/database/preview",requireAuth,requireMasterAdminRoot,(req,res)=>{try{const selected=Array.isArray(req.body.categories)?req.body.categories:[];if(!selected.length)return res.status(400).json({message:"Select at least one data category."});const counts=countResetTables(expandResetCategories(selected));res.json({selected,counts,totalRows:Object.values(counts).reduce((sum,value)=>sum+Number(value||0),0)});}catch(error){res.status(400).json({message:error.message});}});
+app.post("/api/master-admin/database/cleanup",requireAuth,requireMasterAdminRoot,async(req,res)=>{try{const selected=Array.isArray(req.body.categories)?req.body.categories:[];if(!selected.length)return res.status(400).json({message:"Select at least one data category."});if(String(req.body.confirmation||"")!=="DELETE SELECTED DATA")return res.status(400).json({message:"Confirmation phrase does not match."});const tables=expandResetCategories(selected);fs.mkdirSync(DATABASE_BACKUP_DIR,{recursive:true});const backupFile="carbonchain-"+new Date().toISOString().replace(/[:.]/g,"-")+".db";await db.backup(path.join(DATABASE_BACKUP_DIR,backupFile));const result=db.transaction(()=>{const before=countResetTables(tables);const order=["sessions","retirement_requests","retirements","project_admin_audit","project_cancellation_audit","oracle_assessments","credit_price_history","notifications","trades","portfolio","carbon_credits","projects"];for(const table of order)if(tables.includes(table)){if(table==="sessions"&&selected.includes("otherAccounts"))db.prepare("DELETE FROM sessions WHERE userId<>?").run(req.user.id);else db.prepare('DELETE FROM "'+table+'"').run();}if(selected.includes("otherAccounts")){db.prepare("UPDATE projects SET ownerId=NULL, cancelledBy=NULL WHERE ownerId<>? OR ownerId IS NULL OR cancelledBy<>?").run(req.user.id,req.user.id);db.prepare("DELETE FROM users WHERE id<>? AND email IS NOT NULL").run(req.user.id);}const sequenceTables=tables.filter(name=>["trades","portfolio","retirement_requests","retirements","notifications","oracle_assessments","project_admin_audit","project_cancellation_audit","credit_price_history","carbon_credits","projects"].includes(name));if(sequenceTables.length)db.prepare("DELETE FROM sqlite_sequence WHERE name IN ("+sequenceTables.map(()=>"?").join(",")+")").run(...sequenceTables);const after=countResetTables(tables);db.prepare("INSERT INTO data_reset_audit (performedBy,mode,deletedCountsJson,backupFile) VALUES (?,?,?,?)").run(req.user.id,selected.join(","),JSON.stringify(before),backupFile);return{before,after};})();res.json({message:"Selected database data was cleared successfully. Application code and database structure were not changed.",backupFile,deletedCounts:result.before,remainingCounts:result.after});}catch(error){console.error("Database cleanup failed:",error);return errorResponse(res,error,"Database cleanup failed. The database transaction was rolled back.");}});
+app.get("/api/master-admin/database/backups/:name",requireAuth,requireMasterAdminRoot,(req,res)=>{const name=path.basename(String(req.params.name||""));if(name!==req.params.name||!/^carbonchain-.*\.db$/.test(name))return res.status(400).json({message:"Invalid backup filename."});const backupPath=path.join(DATABASE_BACKUP_DIR,name);if(!fs.existsSync(backupPath))return res.status(404).json({message:"Backup not found."});res.download(backupPath,name);});
 
 // ======================================================
 // START SERVER
