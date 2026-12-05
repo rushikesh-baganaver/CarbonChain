@@ -253,7 +253,7 @@ app.post("/api/auth/register", (req, res) => {
     const password = String(req.body.password || "");
     if (username.length < 2 || username.length > 50) return res.status(400).json({ message: "Name must be between 2 and 50 characters." });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ message: "Enter a valid email address." });
-    if (password.length < 8) return res.status(400).json({ message: "Password must contain at least 8 characters." });
+    if (password.length < 8 || password.length > 128) return res.status(400).json({ message: "Password must contain between 8 and 128 characters." });
     const salt = crypto.randomBytes(16).toString("hex");
     const passwordHash = crypto.scryptSync(password, salt, 64).toString("hex");
     const role = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase() === email ? "admin" : "user";
@@ -272,7 +272,7 @@ app.post("/api/auth/register", (req, res) => {
     const user = db.prepare("SELECT id, username, email, role FROM users WHERE id = ?").get(userId);
     return res.status(201).json({ message: "Account created successfully.", user, token: createSession(userId) });
   } catch (error) {
-    if (error.code === "SQLITE_CONSTRAINT_UNIQUE") return res.status(409).json({ message: "An account with this email already exists." });
+    if (error.code === "SQLITE_CONSTRAINT_UNIQUE") return res.status(409).json({ message: "That email address or display name is already registered." });
     return errorResponse(res, error, "Failed to create account.");
   }
 });
