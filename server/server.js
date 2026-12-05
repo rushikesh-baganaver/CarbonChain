@@ -355,8 +355,8 @@ app.post("/api/projects", requireAuth, (req, res) => {
     if (!reduction) return res.status(400).json({ message: "Carbon reduction must be a positive number." });
     const result = db.prepare(`
       INSERT INTO projects (name,type,location,description,carbonReduction,evidence,status,ownerId)
-      VALUES (?,?,?,?,?,?,"Pending Verification",?)
-    `).run(name.trim(), type.trim(), location.trim(), description.trim(), reduction, evidence.trim(), req.user.id);
+      VALUES (?,?,?,?,?,?,?,?)
+    `).run(name.trim(), type.trim(), location.trim(), description.trim(), reduction, evidence.trim(), "Pending Verification", req.user.id);
     res.status(201).json(db.prepare("SELECT * FROM projects WHERE id = ?").get(result.lastInsertRowid));
   } catch (error) {
     return errorResponse(res, error, "Failed to register project.");
