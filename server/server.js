@@ -286,6 +286,10 @@ app.post("/api/auth/login", (req, res) => {
     const supplied = crypto.scryptSync(password, user.passwordSalt, 64);
     const stored = Buffer.from(user.passwordHash, "hex");
     if (stored.length !== supplied.length || !crypto.timingSafeEqual(stored, supplied)) return res.status(401).json({ message: "Email or password is incorrect." });
+    if (process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase() === email && user.role !== "admin") {
+      db.prepare("UPDATE users SET role = ? WHERE id = ?").run("admin", user.id);
+      user.role = "admin";
+    }
     return res.json({ message: "Login successful.", user: { id: user.id, username: user.username, email: user.email, role: user.role }, token: createSession(user.id) });
   } catch (error) {
     return errorResponse(res, error, "Failed to log in.");
