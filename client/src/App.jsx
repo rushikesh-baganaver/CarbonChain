@@ -60,6 +60,8 @@ function App() {
   const [blockchainAudit, setBlockchainAudit] = useState([]);
   const [blockchainTransactions, setBlockchainTransactions] = useState([]);
   const [blockchainStatus, setBlockchainStatus] = useState(null);
+  const [walletGovernanceAudit, setWalletGovernanceAudit] = useState([]);
+  const [masterAdminWallet, setMasterAdminWallet] = useState(null);
 
   const [showForm, setShowForm] = useState(false);
   const [showMarketplace, setShowMarketplace] = useState(true);
@@ -284,19 +286,25 @@ function App() {
         permissions: Array.isArray(data.permissions) ? data.permissions : [],
         delegations: Array.isArray(data.delegations) ? data.delegations : []
       });
-      const [auditResponse, txResponse, statusResponse] = await Promise.all([
+      const [auditResponse, txResponse, statusResponse, walletAuditResponse, walletResponse] = await Promise.all([
         apiFetch(API_URL + "/master-admin/blockchain/audit?limit=100"),
         apiFetch(API_URL + "/blockchain/transactions?limit=100"),
-        apiFetch(API_URL + "/blockchain/status")
+        apiFetch(API_URL + "/blockchain/status"),
+        apiFetch(API_URL + "/master-admin/blockchain/wallet-audit?limit=100"),
+        apiFetch(API_URL + "/wallet")
       ]);
-      const [auditData, txData, statusData] = await Promise.all([
+      const [auditData, txData, statusData, walletAuditData, walletData] = await Promise.all([
         auditResponse.json().catch(() => ({})),
         txResponse.json().catch(() => ({})),
-        statusResponse.json().catch(() => ({}))
+        statusResponse.json().catch(() => ({})),
+        walletAuditResponse.json().catch(() => ({})),
+        walletResponse.json().catch(() => ({}))
       ]);
       if (auditResponse.ok) setBlockchainAudit(Array.isArray(auditData.audit) ? auditData.audit : []);
       if (txResponse.ok) setBlockchainTransactions(Array.isArray(txData.transactions) ? txData.transactions : []);
       if (statusResponse.ok) setBlockchainStatus(statusData);
+      if (walletAuditResponse.ok) setWalletGovernanceAudit(Array.isArray(walletAuditData.audit) ? walletAuditData.audit : []);
+      if (walletResponse.ok) setMasterAdminWallet(walletData.masterAdminWallet || null);
     } catch (error) { alert(error.message); }
     finally { setGovernanceLoading(false); }
   };
@@ -1067,7 +1075,8 @@ function App() {
               <strong>Root authority protected</strong>
               <p>Root account ID: {blockchainGovernance.rootUserId ?? "Not established yet"}. Only this Master Admin can grant or revoke operational blockchain permissions. No delegated permission can administer roles or change the root account.</p>
               <p>Revocation blocks future application-authorized operations. It cannot reverse a transaction already broadcast or confirmed on a public blockchain.</p>
-              <p><strong>On-chain boundary:</strong> these grants control application permissions. The Solidity contract's root wallet remains the only account that can grant or revoke contract roles until wallet ownership verification and secure MetaMask signing are integrated. The application currently does not broadcast chain transactions.</p>
+              <p><strong>On-chain Master Admin wallet:</strong> {masterAdminWallet ? <code>{masterAdminWallet.walletAddress} (Chain ID {masterAdminWallet.chainId})</code> : "Not linked yet. Link a wallet from the Wallet page to establish the root wallet."}</p>
+              <p><strong>On-chain boundary:</strong> application delegations do not automatically grant Solidity roles. Wallet ownership is now verified with a short-lived signed challenge, but transaction signing and contract-role synchronization remain separate steps.</p>
             </div>
             <h3>Delegated permissions</h3>
             {governanceLoading ? <p>Loading governance records...</p> : blockchainGovernance.delegations.length === 0 ? (
@@ -1125,6 +1134,21 @@ function App() {
                       <p><strong>Transaction hash:</strong> {tx.transactionHash || "Not submitted"}</p>
                       <p><strong>Created:</strong> {tx.createdAt}</p>
                       {tx.errorMessage && <p><strong>Failure:</strong> {tx.errorMessage}</p>}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+            <h3>Wallet governance audit</h3>
+            {walletGovernanceAudit.length === 0 ? <div className="empty">No wallet-linking events recorded yet.</div> : (
+              <div className="project-list">
+                {walletGovernanceAudit.map(entry => (
+                  <article className="project-card" key={entry.id}>
+                    <div className="project-info">
+                      <h3>{entry.action.replaceAll("_", " ")}</h3>
+                      <p><strong>Wallet:</strong> <code>{entry.walletAddress}</code></p>
+                      <p><strong>Actor:</strong> {entry.actorName || "Deleted account"} | <strong>Chain:</strong> {entry.chainId}</p>
+                      <p><strong>When:</strong> {entry.createdAt}</p>
                     </div>
                   </article>
                 ))}
