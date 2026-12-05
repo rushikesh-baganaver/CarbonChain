@@ -1100,6 +1100,53 @@ const RESET_CATEGORIES = {
 };
 function countResetTables(names){const out={};for(const name of [...new Set(names)])out[name]=db.prepare('SELECT COUNT(*) AS count FROM "'+name+'"').get().count;return out;}
 function expandResetCategories(selected){const names=new Set();for(const key of selected){if(!RESET_CATEGORIES[key])throw new Error("Unknown cleanup category: "+key);RESET_CATEGORIES[key].tables.forEach(name=>names.add(name));}return [...names];}
+
+function getLegacyDemoBuyer(){return db.prepare("SELECT id, username FROM users WHERE username='Demo Buyer' AND email IS NULL LIMIT 1").get()||null;}
+function getLegacyDemoReferences(userId){return {
+ sessions:db.prepare("SELECT COUNT(*) AS count FROM sessions WHERE userId=?").get(userId).count,
+ portfolio:db.prepare("SELECT COUNT(*) AS count FROM portfolio WHERE userId=?").get(userId).count,
+ trades:db.prepare("SELECT COUNT(*) AS count FROM trades WHERE userId=?").get(userId).count,
+ retirements:db.prepare("SELECT COUNT(*) AS count FROM retirements WHERE userId=?").get(userId).count,
+ retirement_requests:db.prepare("SELECT COUNT(*) AS count FROM retirement_requests WHERE userId=?").get(userId).count,
+ notifications:db.prepare("SELECT COUNT(*) AS count FROM notifications WHERE userId=?").get(userId).count,
+ price_history:db.prepare("SELECT COUNT(*) AS count FROM credit_price_history WHERE userId=?").get(userId).count,
+ project_admin_audit:db.prepare("SELECT COUNT(*) AS count FROM project_admin_audit WHERE adminId=?").get(userId).count,
+ project_cancellation_audit:db.prepare("SELECT COUNT(*) AS count FROM project_cancellation_audit WHERE cancelledBy=?").get(userId).count,
+ owned_projects:db.prepare("SELECT COUNT(*) AS count FROM projects WHERE ownerId=?").get(userId).count,
+ cancelled_projects:db.prepare("SELECT COUNT(*) AS count FROM projects WHERE cancelledBy=?").get(userId).count
+};}
+app.get("/api/master-admin/database/legacy-demo",requireAuth,requireRole("master_admin"),(req,res)=>{
+ const account=getLegacyDemoBuyer();if(!account)return res.json({account:null,references:null});
+ res.json({account,references:getLegacyDemoReferences(account.id)});
+});
+app.delete("/api/master-admin/database/legacy-demo",requireAuth,requireRole("master_admin"),async(req,res)=>{
+ try{
+  if(String(req.body.confirmation||"")!=="REMOVE DEMO BUYER")return res.status(400).json({message:"Confirmation phrase does not match."});
+  const account=getLegacyDemoBuyer();if(!account)return res.status(404).json({message:"Legacy Demo Buyer account was not found."});
+  if(account.id===req.user.id)return res.status(403).json({message:"The active Master Admin account cannot be removed."});
+  const refs=getLegacyDemoReferences(account.id);fs.mkdirSync(DATABASE_BACKUP_DIR,{recursive:true});
+  const backupFile="carbonchain-before-demo-account-removal-"+new Date().toISOString().replace(/[:.]/g,"-")+".db";
+  await db.backup(path.join(DATABASE_BACKUP_DIR,backupFile));
+  db.transaction(()=>{
+   db.prepare("DELETE FROM sessions WHERE userId=?").run(account.id);
+   db.prepare("DELETE FROM retirement_requests WHERE userId=?").run(account.id);
+   db.prepare("DELETE FROM retirements WHERE userId=?").run(account.id);
+   db.prepare("DELETE FROM project_admin_audit WHERE adminId=?").run(account.id);
+   db.prepare("DELETE FROM project_cancellation_audit WHERE cancelledBy=?").run(account.id);
+   db.prepare("DELETE FROM credit_price_history WHERE userId=?").run(account.id);
+   db.prepare("DELETE FROM notifications WHERE userId=?").run(account.id);
+   db.prepare("DELETE FROM trades WHERE userId=?").run(account.id);
+   db.prepare("DELETE FROM portfolio WHERE userId=?").run(account.id);
+   db.prepare("UPDATE projects SET ownerId=NULL WHERE ownerId=?").run(account.id);
+   db.prepare("UPDATE projects SET cancelledBy=NULL WHERE cancelledBy=?").run(account.id);
+   const deleted=db.prepare("DELETE FROM users WHERE id=? AND username='Demo Buyer' AND email IS NULL").run(account.id);
+   if(deleted.changes!==1)throw new Error("Legacy Demo Buyer record changed. Removal cancelled.");
+   db.prepare("INSERT INTO data_reset_audit (performedBy,mode,deletedCountsJson,backupFile) VALUES (?,?,?,?)").run(req.user.id,"remove_legacy_demo_buyer",JSON.stringify(refs),backupFile);
+  })();
+  res.json({message:"Legacy Demo Buyer account removed. Master Admin account and application code preserved.",backupFile,removedReferences:refs});
+ }catch(error){console.error(error);return errorResponse(res,error,"Could not remove the legacy demo account. Changes were rolled back.");}
+});
+
 app.get("/api/master-admin/database/overview",requireAuth,requireRole("master_admin"),(req,res)=>{try{const tables=["users","projects","carbon_credits","portfolio","trades","retirement_requests","retirements","notifications","oracle_assessments","project_admin_audit","project_cancellation_audit","credit_price_history","sessions","data_reset_audit"];const counts=countResetTables(tables);const backups=fs.existsSync(DATABASE_BACKUP_DIR)?fs.readdirSync(DATABASE_BACKUP_DIR).filter(n=>/^carbonchain-.*\.db$/.test(n)).sort().reverse().slice(0,20):[];res.json({counts,categories:Object.entries(RESET_CATEGORIES).map(([key,value])=>({key,label:value.label,description:value.description})),backups});}catch(error){return errorResponse(res,error,"Failed to read database overview.");}});
 app.post("/api/master-admin/database/preview",requireAuth,requireRole("master_admin"),(req,res)=>{try{const selected=Array.isArray(req.body.categories)?req.body.categories:[];if(!selected.length)return res.status(400).json({message:"Select at least one data category."});const counts=countResetTables(expandResetCategories(selected));res.json({selected,counts,totalRows:Object.values(counts).reduce((sum,value)=>sum+Number(value||0),0)});}catch(error){res.status(400).json({message:error.message});}});
 app.post("/api/master-admin/database/cleanup",requireAuth,requireRole("master_admin"),async(req,res)=>{try{const selected=Array.isArray(req.body.categories)?req.body.categories:[];if(!selected.length)return res.status(400).json({message:"Select at least one data category."});if(String(req.body.confirmation||"")!=="DELETE SELECTED DATA")return res.status(400).json({message:"Confirmation phrase does not match."});const tables=expandResetCategories(selected);fs.mkdirSync(DATABASE_BACKUP_DIR,{recursive:true});const backupFile="carbonchain-"+new Date().toISOString().replace(/[:.]/g,"-")+".db";await db.backup(path.join(DATABASE_BACKUP_DIR,backupFile));const result=db.transaction(()=>{const before=countResetTables(tables);const order=["sessions","retirement_requests","retirements","project_admin_audit","project_cancellation_audit","oracle_assessments","credit_price_history","notifications","trades","portfolio","carbon_credits","projects"];for(const table of order)if(tables.includes(table)){if(table==="sessions"&&selected.includes("otherAccounts"))db.prepare("DELETE FROM sessions WHERE userId<>?").run(req.user.id);else db.prepare('DELETE FROM "'+table+'"').run();}if(selected.includes("otherAccounts")){db.prepare("UPDATE projects SET ownerId=NULL, cancelledBy=NULL WHERE ownerId<>? OR ownerId IS NULL OR cancelledBy<>?").run(req.user.id,req.user.id);db.prepare("DELETE FROM users WHERE id<>? AND email IS NOT NULL").run(req.user.id);}const sequenceTables=tables.filter(name=>["trades","portfolio","retirement_requests","retirements","notifications","oracle_assessments","project_admin_audit","project_cancellation_audit","credit_price_history","carbon_credits","projects"].includes(name));if(sequenceTables.length)db.prepare("DELETE FROM sqlite_sequence WHERE name IN ("+sequenceTables.map(()=>"?").join(",")+")").run(...sequenceTables);const after=countResetTables(tables);db.prepare("INSERT INTO data_reset_audit (performedBy,mode,deletedCountsJson,backupFile) VALUES (?,?,?,?)").run(req.user.id,selected.join(","),JSON.stringify(before),backupFile);return{before,after};})();res.json({message:"Selected database data was cleared successfully. Application code and database structure were not changed.",backupFile,deletedCounts:result.before,remainingCounts:result.after});}catch(error){console.error("Database cleanup failed:",error);return errorResponse(res,error,"Database cleanup failed. The database transaction was rolled back.");}});
