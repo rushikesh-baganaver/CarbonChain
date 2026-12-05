@@ -36,6 +36,7 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 - Project status and lifecycle actions.
 - Role-specific dashboards for normal users, administrators, and the master administrator.
 - Personal dashboard statistics for users and platform-wide statistics for staff.
+- Dedicated navigation pages for the dashboard, project management, marketplace, portfolios, transactions, retirement activity, notifications, and master-admin account management.
 - Carbon-credit marketplace and personal buyer portfolio for normal users.
 - Staff project-review queue with submitter details, platform portfolio overview, and platform-wide trade and retirement ledgers.
 - Master-administrator-only registered-account management and admin promotion/demotion.
@@ -59,7 +60,8 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 - Platform-wide project, statistics, portfolio, trade-history, and retirement-ledger views for staff; registered-account management remains master-administrator-only.
 - Retirement can only be executed by an administrator after a buyer submits a request.
 - Retirement ledger with unique retirement references and admin review records.
-- Project deletion checks that reject deletion when transaction, portfolio, retirement, or evidence-screening history exists.
+- Administrator project cancellation from both project management and marketplace pages, with marketplace delisting, compensating portfolio-balance entries, affected-account notifications, and a permanent cancellation audit. Completed retirement records remain permanent.
+- Normal users can delete only their own projects without protected history. Admins and the master administrator can cancel any project, including tokenized marketplace projects; cancellation reverses active credit balances, preserves original trades and completed retirements, and records audit and notification history.
 - Database migrations for selected columns from earlier versions.
 
 ### Important limitations
@@ -222,7 +224,9 @@ Keep both terminals running while using the application.
 | GET | `/api/trades` | Retrieve the signed-in user's trade history |
 | POST | `/api/portfolio/retire` | Disabled; direct retirement is rejected in favour of admin-reviewed requests |
 | GET | `/api/retirements` | Retrieve the signed-in user's retirement records |
-| DELETE | `/api/projects/:id` | Delete a project only when it has no protected history |
+| DELETE | `/api/projects/:id` | Users delete their own projects without protected history; admins/master admin cancel any project with portfolio reversals, notifications, and audit history |
+| GET | `/api/notifications` | Retrieve the signed-in account's notifications |
+| PATCH | `/api/notifications/:id/read` | Mark one of the signed-in account's notifications as read |
 
 ### Example authenticated retirement request body
 
