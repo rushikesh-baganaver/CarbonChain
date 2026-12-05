@@ -33,8 +33,6 @@ db.pragma("foreign_keys = ON");
 
 // Preserve blockchain transaction audit records independently of project cleanup.
 createBlockchainTransactionTable(db);
-createBlockchainGovernanceTables(db);
-establishMasterAdminRoot(db);
 
 function addColumnIfMissing(table, column, definition) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all();
@@ -111,6 +109,11 @@ if (!existingMasterAdmin) {
     db.prepare("UPDATE users SET role = ? WHERE id = ?").run("master_admin", earliestRegisteredAccount.id);
   }
 }
+
+// Governance tables must be initialized only after the users table and its
+// authentication migrations exist. The first Master Admin becomes immutable root.
+createBlockchainGovernanceTables(db);
+establishMasterAdminRoot(db);
 // Carbon credit tokens
 
 db.prepare(`
