@@ -165,4 +165,5 @@ async function confirmLifecycleTransaction(db,transaction,receipt,request=rpcReq
   }
   throw new Error("Unsupported project lifecycle transaction operation.");
 }
-\nmodule.exports={prepareProjectVerification,prepareCreditIssuance,verifyLifecycleTransaction,readProject,selector,confirmLifecycleTransaction,word,addressWord,bytes32};
+
+module.exports={prepareProjectVerification,prepareCreditIssuance,verifyLifecycleTransaction,readProject,selector,confirmLifecycleTransaction,word,addressWord,bytes32};
