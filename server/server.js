@@ -270,7 +270,7 @@ if (firstRegisteredUser) {
     db.prepare("DELETE FROM portfolio WHERE userId = 1").run();
 
     db.prepare("UPDATE trades SET userId = ? WHERE userId = 1").run(firstRegisteredUser.id);
-    db.prepare("UPDATE retirements SET userId = ? WHERE userId = 1").run();
+    db.prepare("UPDATE retirements SET userId = ? WHERE userId = 1").run(firstRegisteredUser.id);
   });
   migrateLegacyOwnership();
 }
