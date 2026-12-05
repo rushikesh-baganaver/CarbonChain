@@ -34,6 +34,17 @@ function createWalletTables(db) {
       linkedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY(rootUserId) REFERENCES users(id)
     );
+    CREATE TABLE IF NOT EXISTS wallet_governance_audit (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actorId INTEGER,
+      walletAddress TEXT NOT NULL,
+      action TEXT NOT NULL,
+      chainId INTEGER,
+      createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(actorId) REFERENCES users(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_wallet_audit_created
+      ON wallet_governance_audit(createdAt DESC, id DESC);
   `);
 }
 
@@ -183,6 +194,12 @@ async function verifyAndLinkWallet(db, { userId, challengeId, signature, rootUse
     if (existingWallet && existingWallet.walletAddress.toLowerCase() !== address) {
       throw new Error("This CarbonChain account already has a different wallet linked. Unlink it before linking another wallet.");
     }
+    if (existingWallet) {
+      const existingDetails = db.prepare("SELECT chainId FROM wallet_accounts WHERE userId = ?").get(Number(userId));
+      if (Number(existingDetails.chainId) !== Number(challenge.chainId)) {
+        throw new Error("This wallet is already linked on a different network. Unlink it before changing its network.");
+      }
+    }
     const isRoot = Number(userId) === Number(rootUserId);
     const rootWallet = db.prepare("SELECT * FROM master_admin_wallet_guard WHERE id = 1").get();
     if (isRoot && rootWallet && rootWallet.walletAddress.toLowerCase() !== address) {
@@ -196,6 +213,8 @@ async function verifyAndLinkWallet(db, { userId, challengeId, signature, rootUse
       db.prepare("INSERT INTO master_admin_wallet_guard (id,rootUserId,walletAddress,chainId) VALUES (1,?,?,?)")
         .run(Number(userId), address, challenge.chainId);
     }
+    db.prepare("INSERT INTO wallet_governance_audit (actorId,walletAddress,action,chainId) VALUES (?,?,?,?)")
+      .run(Number(userId), address, isRoot ? "MASTER_ADMIN_ROOT_WALLET_LINKED" : "USER_WALLET_LINKED", challenge.chainId);
     db.prepare("UPDATE wallet_link_challenges SET consumedAt = CURRENT_TIMESTAMP WHERE id = ? AND consumedAt IS NULL").run(challenge.id);
     return db.prepare("SELECT walletAddress,chainId,linkedAt FROM wallet_accounts WHERE userId = ?").get(Number(userId));
   })();
@@ -208,7 +227,13 @@ function unlinkWallet(db, { userId, rootUserId }) {
     error.code = "ROOT_WALLET_PROTECTED";
     throw error;
   }
-  const result = db.prepare("DELETE FROM wallet_accounts WHERE userId = ?").run(Number(userId));
+  const existing = db.prepare("SELECT walletAddress,chainId FROM wallet_accounts WHERE userId = ?").get(Number(userId));
+  if (!existing) return { unlinked: false };
+  const result = db.transaction(() => {
+    db.prepare("INSERT INTO wallet_governance_audit (actorId,walletAddress,action,chainId) VALUES (?,?,?,?)")
+      .run(Number(userId), existing.walletAddress, "USER_WALLET_UNLINKED", existing.chainId);
+    return db.prepare("DELETE FROM wallet_accounts WHERE userId = ?").run(Number(userId));
+  })();
   return { unlinked: result.changes > 0 };
 }
 
