@@ -56,7 +56,7 @@ async function prepareProjectRegistration(db, { actorId, projectId }, request = 
 async function verifyProjectRegistrationTransaction(db, { actorId, projectId, transactionHash }, request = rpcRequest) {
   const hash = String(transactionHash || "").trim();
   if (!/^0x[a-fA-F0-9]{64}$/.test(hash)) throw new Error("A valid transaction hash is required.");
-  const pending = db.prepare("SELECT * FROM blockchain_project_registration_intents WHERE projectId = ? AND actorId = ? AND status = 'PREPARED' ORDER BY id DESC LIMIT 1").get(Number(projectId),Number(actorId));
+  const pending = db.prepare("SELECT * FROM blockchain_project_registration_intents WHERE projectId = ? AND actorId = ? AND status = 'PREPARED' AND createdAt >= datetime('now','-15 minutes') ORDER BY id DESC LIMIT 1").get(Number(projectId),Number(actorId));
   if (!pending) throw new Error("Prepare a project registration before submitting a transaction.");
   const actor = db.prepare("SELECT role FROM users WHERE id = ?").get(Number(actorId));
   if (!actor || !["admin","reviewer","master_admin"].includes(actor.role)) throw new Error("Your account no longer has an operational role.");
@@ -73,6 +73,10 @@ async function verifyProjectRegistrationTransaction(db, { actorId, projectId, tr
   const contractAddress = String(process.env.BLOCKCHAIN_CONTRACT_ADDRESS || "").trim();
   if (chainId !== Number(pending.chainId) || contractAddress.toLowerCase() !== pending.contractAddress.toLowerCase()) throw new Error("Blockchain configuration changed after this transaction was prepared. Prepare a new transaction.");
   if (Number(BigInt(await request(rpcUrl,"eth_chainId"))) !== chainId) throw new Error("Configured RPC chain ID does not match.");
+  const roleHash = await request(rpcUrl,"web3_sha3",["0x"+Buffer.from("PROJECT_REGISTRAR_ROLE").toString("hex")]);
+  const roleCall = "0x91d14854" + pad32(roleHash) + wallet.walletAddress.slice(2).toLowerCase().padStart(64,"0");
+  const roleResult = await request(rpcUrl,"eth_call",[{to:contractAddress,data:roleCall},"latest"]);
+  if (BigInt(roleResult) !== 1n) throw new Error("The linked wallet no longer holds PROJECT_REGISTRAR_ROLE.");
   const tx = await request(rpcUrl,"eth_getTransactionByHash",[hash]);
   if (!tx) throw new Error("RPC cannot find this transaction yet. Wait briefly and retry.");
   if (String(tx.from).toLowerCase() !== pending.fromAddress.toLowerCase() ||
