@@ -496,8 +496,7 @@ function App() {
         <header>
           <h1>CarbonChain</h1>
           <p>
-            Tokenized Carbon Credit Trading with
-            Proof-of-Impact Oracles
+            Carbon-credit management prototype with simulated issuance and trading
           </p>
         </header>
 
@@ -526,8 +525,7 @@ function App() {
         <h1>CarbonChain</h1>
 
         <p>
-          Tokenized Carbon Credit Trading with
-          Proof-of-Impact Oracles
+          Carbon-credit management prototype with simulated issuance and trading
         </p>
       </header>
 
@@ -590,7 +588,7 @@ function App() {
             </div>
 
             <div>
-              3️⃣ Proof-of-Impact Oracle Verification
+              3️⃣ Project review (manual demo verification)
             </div>
 
             <div>
@@ -606,6 +604,10 @@ function App() {
             </div>
 
           </div>
+          <p className="prototype-note">
+            The automated Proof-of-Impact Oracle and blockchain integration are planned features.
+            Current verification, tokenization, purchases, and retirements are simulated in the local database.
+          </p>
 
         </section>
 
@@ -733,7 +735,8 @@ function App() {
                 value={formData.carbonReduction}
                 onChange={handleChange}
                 placeholder="Example: 100"
-                min="0"
+                min="0.01"
+                step="any"
                 required
               />
 
