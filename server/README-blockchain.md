@@ -62,6 +62,38 @@ The smart contract's initial deployer address is the on-chain Master Admin root.
 
 The contract emergency pause blocks project registration, verification changes, credit issuance, transfers and retirement. It does not erase or reverse any transaction already confirmed on-chain.
 
-**Important boundary:** The application Master Admin account and the on-chain Master Admin wallet are separate identities until a wallet-signing integration explicitly binds them. The current backend does not hold private keys and does not broadcast blockchain writes. The delegation table currently enforces application-level permissions; it does not automatically grant Solidity roles to wallet addresses. Actual on-chain role administration must be performed by the root wallet until a secure wallet connection, address-ownership proof and transaction reconciliation workflow are implemented and reviewed.
+**Important boundary:** The application Master Admin account and the on-chain Master Admin wallet are separate identities until a wallet-signing integration explicitly binds them. The backend now supports proof-of-ownership wallet linking through a short-lived, single-use `personal_sign` challenge. It verifies the signature through the EVM `ecrecover` precompile on the configured RPC and checks the chain ID. The application Master Admin account can establish one protected root wallet. Standard unlinking and changing the root wallet are blocked. This links the identities for audit and account association only: the backend still does not hold private keys, broadcast blockchain writes, or automatically synchronize application delegations into Solidity roles.
 
 Master Admin supremacy does not make a confirmed public-chain transaction reversible. Revocation blocks future authorized actions; it cannot undo a transaction already broadcast or confirmed.
+
+## MetaMask wallet ownership linking
+
+The Wallet page allows a signed-in user to connect MetaMask and prove control of one EVM address. The browser requests a challenge from the authenticated backend, asks MetaMask to sign the exact message using `personal_sign`, then submits the signature for verification.
+
+The server:
+- Generates a cryptographically random nonce and a five-minute challenge bound to the authenticated user, application origin and chain ID.
+- Stores the exact challenge server-side; the browser cannot substitute a different message.
+- Requires the configured `BLOCKCHAIN_RPC_URL` and checks its chain ID against the signed challenge.
+- Uses the RPC's `web3_sha3` method to calculate the EIP-191 personal-sign digest and calls the EVM `ecrecover` precompile using `eth_call` to recover the signing address.
+- Rejects malformed, high-s and unsupported signatures, expired challenges, replayed challenges and wallets already linked to another account.
+- Stores one linked wallet per CarbonChain user and records link/unlink events in `wallet_governance_audit`.
+
+The Master Admin root wallet is protected by `master_admin_wallet_guard`. Once established, it cannot be unlinked or replaced through the ordinary Wallet page. Root wallet rotation must be handled as a separately audited two-step handoff. Ordinary database cleanup does not include the root wallet guard or wallet audit history.
+
+### Wallet API
+
+- `GET /api/wallet`: read the signed-in account's wallet-link status.
+- `POST /api/wallet/challenge` with `{ "chainId": 31337 }`: create a one-time challenge.
+- `POST /api/wallet/verify` with `{ "challengeId": "...", "signature": "0x..." }`: verify and link the recovered address.
+- `DELETE /api/wallet`: unlink a non-root account's wallet.
+
+### Configuration
+
+Set these in `server/.env`:
+- `BLOCKCHAIN_RPC_URL`: HTTP(S) RPC endpoint for the intended EVM network.
+- `BLOCKCHAIN_CHAIN_ID`: expected chain ID (recommended; the wallet challenge enforces it when set).
+- `APP_ORIGIN`: exact browser origin allowed to request wallet-link challenges, e.g. `http://localhost:5173`.
+
+The RPC provider must support standard `eth_chainId`, `web3_sha3`, and `eth_call` requests, including the EVM ecrecover precompile at address `0x0000000000000000000000000000000000000001`. No wallet private key is sent to the server. The signature proves ownership of the address for this challenge only; it is not a transaction signature and does not authorize contract writes.
+
+**Operational note:** wallet linking requires an RPC URL even when general blockchain status monitoring is disabled. For local development, run a Hardhat node and set the RPC URL to `http://127.0.0.1:8545` and chain ID to `31337`. The connected MetaMask account must use that same local network. Never point the Master Admin root wallet at a public network until contract review and the deployment plan are complete.
