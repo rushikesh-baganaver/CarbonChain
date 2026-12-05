@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import "./App.css";
 
 const API_URL = "http://localhost:5000/api";
+const DEMO_USER_ID = 1;
 
 function App() {
   const [projects, setProjects] = useState([]);
@@ -137,7 +138,8 @@ function App() {
 
       const data = await response.json();
 
-      setTrades(data);
+      // The API returns { userId, username, trades }, not a bare array.
+      setTrades(Array.isArray(data.trades) ? data.trades : []);
     } catch (error) {
       console.error("Error fetching trades:", error);
     }
@@ -370,6 +372,66 @@ function App() {
 
       alert(
         `Purchase successful!\n\nCredits purchased: ${data.creditsPurchased} tCO₂e\nTotal amount: ₹${data.totalAmount}`
+      );
+    } catch (error) {
+      console.error(error);
+      alert(error.message);
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  // =====================================================
+  // RETIRE CREDITS OWNED BY THE CURRENT DEMO BUYER
+  // =====================================================
+
+  const handleRetireCredits = async (holding) => {
+    const input = window.prompt(
+      `How many credits do you want to permanently retire?\\n\\nOwned: ${holding.creditsOwned} tCO₂e`
+    );
+
+    if (input === null) return;
+
+    const quantity = Number(input);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      alert("Please enter a valid positive number.");
+      return;
+    }
+
+    if (quantity > Number(holding.creditsOwned)) {
+      alert("You cannot retire more credits than you own.");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Retire ${quantity} tCO₂e permanently? This action cannot be reversed.`
+    );
+    if (!confirmed) return;
+
+    const reason = window.prompt("Reason for retirement (optional):") || "";
+
+    try {
+      setActionId(`retire-${holding.tokenId}`);
+
+      const response = await fetch(`${API_URL}/portfolio/retire`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: DEMO_USER_ID,
+          tokenId: holding.tokenId,
+          credits: quantity,
+          reason: reason.trim() || null,
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to retire carbon credits.");
+      }
+
+      await refreshData();
+      alert(
+        `Retirement successful.\\n\\nCredits retired: ${data.creditsRetired} tCO₂e\\nReference: ${data.retirementReference}`
       );
     } catch (error) {
       console.error(error);
@@ -852,33 +914,6 @@ function App() {
 
                       )}
 
-                      {(project.status ===
-                        "Issued" ||
-                        project.status ===
-                          "Tokenized") && (
-
-                        <button
-                          className="retire-btn"
-                          disabled={
-                            actionId ===
-                            `retire-${project.id}`
-                          }
-                          onClick={() =>
-                            performAction(
-                              project.id,
-                              "retire",
-                              "Carbon credits retired successfully."
-                            )
-                          }
-                        >
-                          {actionId ===
-                          `retire-${project.id}`
-                            ? "Retiring..."
-                            : "Retire Credits"}
-                        </button>
-
-                      )}
-
                       <button
                         className="delete-btn"
                         disabled={
@@ -1202,6 +1237,18 @@ function App() {
                               </strong>
                             </span>
 
+                          </div>
+
+                          <div className="project-actions">
+                            <button
+                              className="retire-btn"
+                              disabled={actionId === `retire-${holding.tokenId}`}
+                              onClick={() => handleRetireCredits(holding)}
+                            >
+                              {actionId === `retire-${holding.tokenId}`
+                                ? "Retiring..."
+                                : "Retire Owned Credits"}
+                            </button>
                           </div>
 
                         </div>
