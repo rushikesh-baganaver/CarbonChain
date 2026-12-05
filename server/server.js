@@ -295,9 +295,28 @@ app.post("/api/auth/logout", requireAuth, (req, res) => {
 // PROJECTS AND DASHBOARD
 // ======================================================
 
-app.get("/api/projects", (req, res) => {
+app.put("/api/projects/:id", requireAuth, (req, res) => {
   try {
-    res.json(db.prepare("SELECT * FROM projects ORDER BY id ASC").all());
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
+    const project = getOwnedProject(id, req.user.id);
+    if (!project) return res.status(404).json({ message: "Project not found." });
+    if (project.status !== "Pending Verification") return res.status(400).json({ message: "Only pending projects can be edited." });
+    const { name, type, location, description, carbonReduction, evidence } = req.body;
+    for (const [field, value] of Object.entries({ name, type, location, description, evidence })) {
+      if (typeof value !== "string" || !value.trim()) return res.status(400).json({ message: `${field} is required.` });
+    }
+    const reduction = validPositiveNumber(carbonReduction);
+    if (!reduction) return res.status(400).json({ message: "Carbon reduction must be a positive number." });
+    db.prepare("UPDATE projects SET name=?, type=?, location=?, description=?, carbonReduction=?, evidence=?, oracleAssessmentStatus=NULL, oracleAssessmentId=NULL, oracleAssessedAt=NULL WHERE id=? AND ownerId=?").run(name.trim(), type.trim(), location.trim(), description.trim(), reduction, evidence.trim(), id, req.user.id);
+    return res.json({ message: "Project updated. Run evidence screening again.", project: getOwnedProject(id, req.user.id) });
+  } catch (error) {
+    return errorResponse(res, error, "Failed to update project.");
+  }
+});
+app.get("/api/projects", requireAuth, (req, res) => {
+  try {
+    res.json(db.prepare("SELECT * FROM projects WHERE ownerId = ? OR ownerId IS NULL ORDER BY id ASC").all(req.user.id));
   } catch (error) {
     return errorResponse(res, error, "Failed to fetch projects.");
   }
@@ -320,7 +339,7 @@ app.get("/api/stats", (req, res) => {
   }
 });
 
-app.post("/api/projects", (req, res) => {
+app.post("/api/projects", requireAuth, (req, res) => {
   try {
     const { name, type, location, description, carbonReduction, evidence } = req.body;
     for (const [field, value] of Object.entries({ name, type, location, description, evidence })) {
@@ -331,9 +350,9 @@ app.post("/api/projects", (req, res) => {
     const reduction = validPositiveNumber(carbonReduction);
     if (!reduction) return res.status(400).json({ message: "Carbon reduction must be a positive number." });
     const result = db.prepare(`
-      INSERT INTO projects (name,type,location,description,carbonReduction,evidence,status)
-      VALUES (?,?,?,?,?,?,'Pending Verification')
-    `).run(name.trim(), type.trim(), location.trim(), description.trim(), reduction, evidence.trim());
+      INSERT INTO projects (name,type,location,description,carbonReduction,evidence,status,ownerId)
+      VALUES (?,?,?,?,?,?,"Pending Verification",?,'Pending Verification')
+    `).run(name.trim(), type.trim(), location.trim(), description.trim(), reduction, evidence.trim(), req.user.id);
     res.status(201).json(db.prepare("SELECT * FROM projects WHERE id = ?").get(result.lastInsertRowid));
   } catch (error) {
     return errorResponse(res, error, "Failed to register project.");
@@ -342,13 +361,13 @@ app.post("/api/projects", (req, res) => {
 
 // Send project information to the standalone Python evidence-screening service.
 // A passing result means "ready for human review", never automatic environmental verification.
-app.post("/api/projects/:id/assess", async (req, res) => {
+app.post("/api/projects/:id/assess", requireAuth, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     return res.status(400).json({ message: "Invalid project ID." });
   }
 
-  const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
+  const project = getOwnedProject(id, req.user.id);
   if (!project) return res.status(404).json({ message: "Project not found." });
   if (project.status !== "Pending Verification") {
     return res.status(400).json({ message: "Only pending projects can be screened." });
@@ -422,11 +441,11 @@ app.post("/api/projects/:id/assess", async (req, res) => {
   }
 });
 
-app.get("/api/projects/:id/assessments", (req, res) => {
+app.get("/api/projects/:id/assessments", requireAuth, (req, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
-    const project = db.prepare("SELECT id FROM projects WHERE id = ?").get(id);
+    const project = getOwnedProject(id, req.user.id);
     if (!project) return res.status(404).json({ message: "Project not found." });
     const records = db.prepare(`
       SELECT assessmentId, assessmentStatus, responseJson, assessedAt
@@ -445,7 +464,7 @@ app.get("/api/projects/:id/assessments", (req, res) => {
   }
 });
 
-app.put("/api/projects/:id/verify", (req, res) => {
+app.put("/api/projects/:id/verify", requireAuth, requireRole("reviewer", "admin"), (req, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
@@ -464,7 +483,7 @@ app.put("/api/projects/:id/verify", (req, res) => {
   }
 });
 
-app.put("/api/projects/:id/issue", (req, res) => {
+app.put("/api/projects/:id/issue", requireAuth, requireRole("reviewer", "admin"), (req, res) => {
   try {
     const id = Number(req.params.id);
     const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
@@ -478,7 +497,7 @@ app.put("/api/projects/:id/issue", (req, res) => {
   }
 });
 
-app.put("/api/projects/:id/tokenize", (req, res) => {
+app.put("/api/projects/:id/tokenize", requireAuth, (req, res) => {
   try {
     const id = Number(req.params.id);
     const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
@@ -518,10 +537,9 @@ app.get("/api/marketplace", (req, res) => {
   }
 });
 
-app.post("/api/marketplace/buy", (req, res) => {
+app.post("/api/marketplace/buy", requireAuth, (req, res) => {
   try {
-    const user = getUserId(req);
-    if (!user) return res.status(400).json({ message: "A valid userId is required." });
+    const user = req.user;
     const { tokenId } = req.body;
     const quantity = validPositiveNumber(req.body.credits);
     if (!tokenId) return res.status(400).json({ message: "Token ID is required." });
@@ -560,10 +578,9 @@ app.post("/api/marketplace/buy", (req, res) => {
 // USER-SPECIFIC PORTFOLIO AND TRADE HISTORY
 // ======================================================
 
-app.get("/api/portfolio", (req, res) => {
+app.get("/api/portfolio", requireAuth, (req, res) => {
   try {
-    const user = getUserId(req);
-    if (!user) return res.status(400).json({ message: "A valid userId is required." });
+    const user = req.user;
     const holdings = db.prepare(`
       SELECT pf.id,pf.userId,pf.tokenId,pf.creditsOwned,pf.totalSpent,
              c.projectId,p.name,p.type,p.location,c.pricePerCredit
@@ -584,10 +601,9 @@ app.get("/api/portfolio", (req, res) => {
   }
 });
 
-app.get("/api/trades", (req, res) => {
+app.get("/api/trades", requireAuth, (req, res) => {
   try {
-    const user = getUserId(req);
-    if (!user) return res.status(400).json({ message: "A valid userId is required." });
+    const user = req.user;
     const trades = db.prepare(`
       SELECT t.*,p.name AS projectName
       FROM trades t
@@ -608,10 +624,9 @@ app.get("/api/trades", (req, res) => {
 
 // Retire credits owned by a buyer, not all credits belonging to a project.
 // Request body: { userId, tokenId, credits, reason? }
-app.post("/api/portfolio/retire", (req, res) => {
+app.post("/api/portfolio/retire", requireAuth, (req, res) => {
   try {
-    const user = getUserId(req);
-    if (!user) return res.status(400).json({ message: "A valid userId is required." });
+    const user = req.user;
     const { tokenId } = req.body;
     const quantity = validPositiveNumber(req.body.credits);
     const reason = req.body.reason ? String(req.body.reason).trim() : null;
@@ -658,10 +673,9 @@ app.post("/api/portfolio/retire", (req, res) => {
 });
 
 // Retirement ledger. Optional ?userId= filters records to one buyer.
-app.get("/api/retirements", (req, res) => {
+app.get("/api/retirements", requireAuth, (req, res) => {
   try {
-    const user = getUserId(req);
-    if (!user) return res.status(400).json({ message: "A valid userId is required." });
+    const user = req.user;
     const records = db.prepare(`
       SELECT r.*,u.username,p.name AS projectName
       FROM retirements r
@@ -680,7 +694,7 @@ app.get("/api/retirements", (req, res) => {
 // PROTECTED PROJECT DELETION
 // ======================================================
 
-app.delete("/api/projects/:id", (req, res) => {
+app.delete("/api/projects/:id", requireAuth, (req, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
