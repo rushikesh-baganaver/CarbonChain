@@ -420,7 +420,10 @@ app.post("/api/projects/:id/assess", requireAuth, async (req, res) => {
     return res.status(400).json({ message: "Invalid project ID." });
   }
 
-  const project = getOwnedProject(id, req.user.id);
+  const canReviewAllProjects = ["reviewer", "admin", "master_admin"].includes(req.user.role);
+  const project = canReviewAllProjects
+    ? db.prepare("SELECT * FROM projects WHERE id = ?").get(id)
+    : getOwnedProject(id, req.user.id);
   if (!project) return res.status(404).json({ message: "Project not found." });
   if (project.status !== "Pending Verification") {
     return res.status(400).json({ message: "Only pending projects can be screened." });
@@ -498,7 +501,10 @@ app.get("/api/projects/:id/assessments", requireAuth, (req, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
-    const project = getOwnedProject(id, req.user.id);
+    const canReviewAllProjects = ["reviewer", "admin", "master_admin"].includes(req.user.role);
+    const project = canReviewAllProjects
+      ? db.prepare("SELECT * FROM projects WHERE id = ?").get(id)
+      : getOwnedProject(id, req.user.id);
     if (!project) return res.status(404).json({ message: "Project not found." });
     const records = db.prepare(`
       SELECT assessmentId, assessmentStatus, responseJson, assessedAt
@@ -654,18 +660,44 @@ app.get("/api/portfolio", requireAuth, (req, res) => {
   }
 });
 
+app.get("/api/admin/portfolio", requireAuth, requireRole("admin", "master_admin"), (req, res) => {
+  try {
+    const holdings = db.prepare(`
+      SELECT pf.id,pf.userId,u.username,u.email,pf.tokenId,pf.creditsOwned,pf.totalSpent,
+             c.projectId,p.name,p.type,p.location,c.pricePerCredit
+      FROM portfolio pf
+      JOIN users u ON u.id = pf.userId
+      JOIN carbon_credits c ON c.tokenId = pf.tokenId
+      JOIN projects p ON p.id = c.projectId
+      WHERE pf.creditsOwned > 0
+      ORDER BY pf.id DESC
+    `).all();
+    const totals = db.prepare(`
+      SELECT COALESCE(SUM(creditsOwned),0) AS totalCredits,
+             COALESCE(SUM(totalSpent),0) AS totalSpent,
+             COUNT(DISTINCT userId) AS accountCount
+      FROM portfolio WHERE creditsOwned > 0
+    `).get();
+    return res.json({ holdings, ...totals });
+  } catch (error) {
+    return errorResponse(res, error, "Failed to fetch platform portfolios.");
+  }
+});
+
 app.get("/api/trades", requireAuth, (req, res) => {
   try {
     const user = req.user;
+    const canViewAll = ["reviewer", "admin", "master_admin"].includes(user.role);
     const trades = db.prepare(`
-      SELECT t.*,p.name AS projectName
+      SELECT t.*,p.name AS projectName,u.username,u.email
       FROM trades t
       JOIN carbon_credits c ON c.tokenId = t.tokenId
       JOIN projects p ON p.id = c.projectId
-      WHERE t.userId = ?
+      LEFT JOIN users u ON u.id = t.userId
+      ${canViewAll ? "" : "WHERE t.userId = ?"}
       ORDER BY t.id DESC
-    `).all(user.id);
-    res.json({ userId: user.id, username: user.username, trades });
+    `).all(...(canViewAll ? [] : [user.id]));
+    res.json({ userId: user.id, username: user.username, trades, scope: canViewAll ? "platform" : "personal" });
   } catch (error) {
     return errorResponse(res, error, "Failed to fetch trade history.");
   }
@@ -729,15 +761,16 @@ app.post("/api/portfolio/retire", requireAuth, (req, res) => {
 app.get("/api/retirements", requireAuth, (req, res) => {
   try {
     const user = req.user;
+    const canViewAll = ["reviewer", "admin", "master_admin"].includes(user.role);
     const records = db.prepare(`
       SELECT r.*,u.username,p.name AS projectName
       FROM retirements r
       JOIN users u ON u.id = r.userId
       JOIN projects p ON p.id = r.projectId
-      WHERE r.userId = ?
+      ${canViewAll ? "" : "WHERE r.userId = ?"}
       ORDER BY r.id DESC
-    `).all(user.id);
-    res.json({ userId: user.id, retirements: records });
+    `).all(...(canViewAll ? [] : [user.id]));
+    res.json({ userId: user.id, retirements: records, scope: canViewAll ? "platform" : "personal" });
   } catch (error) {
     return errorResponse(res, error, "Failed to fetch retirement records.");
   }
