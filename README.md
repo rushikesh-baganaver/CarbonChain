@@ -50,12 +50,12 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 - Account registration, login, current-session, and logout routes.
 - User-owned project registration and pending edits; staff project edits with audit logging; Python Oracle screening; reviewer approval; admin-controlled issuance and tokenization.
 - Stored Oracle assessment history and latest assessment status on each project.
-- Marketplace listing, administrator-controlled pricing, and simulated purchase transactions.
+- Marketplace listings backed by project-owner seller inventory, administrator-controlled pricing, and simulated purchases that transfer credits from seller portfolios to buyer portfolios.
 - Retirement request submission, admin approval/rejection, and permanent retirement execution.
 - Administrative project-edit and credit-price audit logs.
 - Password hashes created with Node.js scrypt and expiring, hashed session tokens.
 - Role checks for reviewer/admin-only evidence screening, approval, and issuance.
-- User-scoped project, portfolio, trade-history, and retirement-history access for normal users.
+- User-scoped project, portfolio, trade-history, and retirement-history access for normal users; both buyer and seller receive corresponding BUY/SELL trade-history records.
 - Platform-wide project, statistics, portfolio, trade-history, and retirement-ledger views for staff; registered-account management remains master-administrator-only.
 - Retirement can only be executed by an administrator after a buyer submits a request.
 - Retirement ledger with unique retirement references and admin review records.
@@ -66,7 +66,7 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 - The browser stores the bearer session token in local storage. For production, move to secure HttpOnly cookies, add CSRF protections, rate limiting, email verification, password reset, monitoring, and a security review.
 - The first registered account is assigned the protected `master_admin` role. Every later public registration receives the `user` role. Only the master administrator can promote users to `admin` or demote admins back to `user`. Normal users receive personal dashboards; admins receive platform-wide project-review and transaction dashboards; the master administrator also receives account and role management.
 - Legacy projects without an owner and the original demo buyer's portfolio, trade, and retirement records are assigned to the first registered account created after this migration.
-- Purchases and retirements update the local SQLite database. They are not blockchain transactions.
+- Purchases transfer credits between seller and buyer portfolio balances and update both users' trade histories in the local SQLite database. They are not blockchain transactions.
 - The Python service screens submission completeness and passes suitable submissions to a human reviewer. The human approval action is still manual. No automated measurement or independent verification of environmental impact is implemented.
 - Project evidence is stored as text in the current project form; automated document, image, satellite, or sensor evidence assessment is not implemented.
 - The prototype's statistics and sample project values are demonstration data, not independently verified environmental claims.
