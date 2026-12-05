@@ -60,6 +60,7 @@ describe("CarbonCreditToken", function () {
   it("allows delegated issuers to mint and records supply", async function () {
     const { token, master, issuer, alice } = await deployFixture();
     await token.connect(master).setOperationalRole(issuer.address, await token.ISSUER_ROLE(), true);
+    await token.connect(master).setProjectIssuanceCap(1001, 25);
     await expect(token.connect(issuer).issueCredits(alice.address, 1001, 25))
       .to.emit(token, "CreditsIssued").withArgs(alice.address, 1001, 25, issuer.address);
     expect(await token.balanceOf(alice.address, 1001)).to.equal(25);
