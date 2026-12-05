@@ -32,7 +32,7 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
 
     event OperationalRoleUpdated(address indexed account, bytes32 indexed role, bool enabled, address indexed changedBy);
     event CreditsIssued(address indexed recipient, uint256 indexed tokenId, uint256 amount, address indexed issuedBy);
-    event CreditsRetired(address indexed holder, uint256 indexed tokenId, uint256 amount, bytes32 indexed reference, address retiredBy);
+    event CreditsRetired(address indexed holder, uint256 indexed tokenId, uint256 amount, bytes32 indexed retirementRef, address retiredBy);
     event PlatformPauseChanged(bool paused, address indexed changedBy);
 
     error MasterAdminOnly();
@@ -117,11 +117,11 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
      * TransferBatch events before marking an order as settled.
      */
 
-    function retireCredits(uint256 tokenId, uint256 amount, bytes32 reference)
+    function retireCredits(uint256 tokenId, uint256 amount, bytes32 retirementRef)
         external
         whenNotPaused
     {
-        _retire(msg.sender, tokenId, amount, reference);
+        _retire(msg.sender, tokenId, amount, retirementRef);
     }
 
     /**
@@ -173,24 +173,24 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
      * that holder explicitly approved this contract operator via
      * setApprovalForAll. The Master Admin can revoke the operator role at once.
      */
-    function retireCreditsFrom(address holder, uint256 tokenId, uint256 amount, bytes32 reference)
+    function retireCreditsFrom(address holder, uint256 tokenId, uint256 amount, bytes32 retirementRef)
         external
         onlyRole(RETIREMENT_OPERATOR_ROLE)
         whenNotPaused
     {
         if (!isApprovedForAll(holder, msg.sender)) revert("Holder approval required");
-        _retire(holder, tokenId, amount, reference);
+        _retire(holder, tokenId, amount, retirementRef);
     }
 
-    function _retire(address holder, uint256 tokenId, uint256 amount, bytes32 reference) internal {
+    function _retire(address holder, uint256 tokenId, uint256 amount, bytes32 retirementRef) internal {
         if (!knownProjectToken[tokenId]) revert UnknownProjectToken();
         if (amount == 0) revert InvalidAmount();
-        if (reference == bytes32(0)) revert EmptyRetirementReference();
-        if (usedRetirementReference[reference]) revert RetirementReferenceAlreadyUsed();
+        if (retirementRef == bytes32(0)) revert EmptyRetirementReference();
+        if (usedRetirementReference[retirementRef]) revert RetirementReferenceAlreadyUsed();
 
-        usedRetirementReference[reference] = true;
+        usedRetirementReference[retirementRef] = true;
         _burn(holder, tokenId, amount);
-        emit CreditsRetired(holder, tokenId, amount, reference, msg.sender);
+        emit CreditsRetired(holder, tokenId, amount, retirementRef, msg.sender);
     }
 
     function pausePlatform() external onlyMasterAdmin {
