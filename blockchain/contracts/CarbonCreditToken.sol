@@ -86,12 +86,12 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
 
     // Prevent inherited AccessControl role administration from bypassing the
     // explicit single-root governance model.
-    function grantRole(bytes32 role, address account) public override onlyMasterAdmin {
+    function grantRole(bytes32, address) public view override onlyMasterAdmin {
         if (role == DEFAULT_ADMIN_ROLE || role == MASTER_ADMIN_ROLE) revert MasterAdminIsImmutable();
         revert InvalidOperationalRole();
     }
 
-    function revokeRole(bytes32 role, address account) public override onlyMasterAdmin {
+    function revokeRole(bytes32, address) public view override onlyMasterAdmin {
         if (role == DEFAULT_ADMIN_ROLE || role == MASTER_ADMIN_ROLE) revert MasterAdminIsImmutable();
         revert InvalidOperationalRole();
     }
