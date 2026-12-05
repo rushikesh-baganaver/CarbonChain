@@ -1,0 +1,20 @@
+{
+  "name": "carbonchain-blockchain",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CarbonChain ERC-1155 carbon-credit contracts and Hardhat test suite",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "test:coverage": "hardhat coverage",
+    "node": "hardhat node",
+    "deploy:local": "hardhat run scripts/deploy.js --network localhost"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^6.1.0",
+    "hardhat": "^2.26.3"
+  },
+  "dependencies": {
+    "@openzeppelin/contracts": "^5.4.0"
+  }
+}
