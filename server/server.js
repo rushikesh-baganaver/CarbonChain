@@ -76,7 +76,7 @@ db.prepare(`INSERT OR IGNORE INTO users (id, username) VALUES (1, 'Demo Buyer')`
 addColumnIfMissing("users", "email", "TEXT");
 addColumnIfMissing("users", "passwordHash", "TEXT");
 addColumnIfMissing("users", "passwordSalt", "TEXT");
-addColumnIfMissing("users", "role", "TEXT NOT NULL DEFAULT \"user\"");
+addColumnIfMissing("users", "role", "TEXT NOT NULL DEFAULT 'user'");
 addColumnIfMissing("projects", "ownerId", "INTEGER REFERENCES users(id)");
 db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email) WHERE email IS NOT NULL").run();
 db.prepare("CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(ownerId)").run();
@@ -256,8 +256,9 @@ app.post("/api/auth/register", (req, res) => {
     if (password.length < 8) return res.status(400).json({ message: "Password must contain at least 8 characters." });
     const salt = crypto.randomBytes(16).toString("hex");
     const passwordHash = crypto.scryptSync(password, salt, 64).toString("hex");
+    const role = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase() === email ? "admin" : "user";
     const createUser = db.transaction(() => {
-      const result = db.prepare("INSERT INTO users (username, email, passwordHash, passwordSalt, role) VALUES (?, ?, ?, ?, ?)").run(username, email, passwordHash, salt, "user");
+      const result = db.prepare("INSERT INTO users (username, email, passwordHash, passwordSalt, role) VALUES (?, ?, ?, ?, ?)").run(username, email, passwordHash, salt, role);
       const count = db.prepare("SELECT COUNT(*) AS count FROM users WHERE email IS NOT NULL").get().count;
       if (count === 1) db.prepare("UPDATE projects SET ownerId = ? WHERE ownerId IS NULL").run(result.lastInsertRowid);
       return result.lastInsertRowid;
@@ -351,7 +352,7 @@ app.post("/api/projects", requireAuth, (req, res) => {
     if (!reduction) return res.status(400).json({ message: "Carbon reduction must be a positive number." });
     const result = db.prepare(`
       INSERT INTO projects (name,type,location,description,carbonReduction,evidence,status,ownerId)
-      VALUES (?,?,?,?,?,?,"Pending Verification",?,'Pending Verification')
+      VALUES (?,?,?,?,?,?,"Pending Verification",?)
     `).run(name.trim(), type.trim(), location.trim(), description.trim(), reduction, evidence.trim(), req.user.id);
     res.status(201).json(db.prepare("SELECT * FROM projects WHERE id = ?").get(result.lastInsertRowid));
   } catch (error) {
