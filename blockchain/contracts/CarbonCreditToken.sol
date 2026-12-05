@@ -18,6 +18,7 @@ import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
  * emissions, validate evidence, or certify environmental impact by itself.
  */
 contract CarbonCreditToken is ERC1155, AccessControl, Pausable {
+    bytes32 public constant MASTER_ADMIN_ROLE = 0x00;
     bytes32 public constant PROJECT_REGISTRAR_ROLE = keccak256("PROJECT_REGISTRAR_ROLE");
     bytes32 public constant VERIFIER_ROLE = keccak256("VERIFIER_ROLE");
     bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
@@ -32,6 +33,7 @@ contract CarbonCreditToken is ERC1155, AccessControl, Pausable {
     }
 
     uint256 private _nextTokenId = 1;
+    address public pendingMasterAdmin;
     mapping(bytes32 => Project) private _projects;
     mapping(uint256 => bytes32) public projectRefByTokenId;
     mapping(bytes32 => bool) public issuanceReferenceUsed;
@@ -51,6 +53,8 @@ contract CarbonCreditToken is ERC1155, AccessControl, Pausable {
     error InvalidAmount();
     error InvalidReference();
     error ReferenceAlreadyUsed();
+    error MasterAdminTransferRequired();
+    error InvalidMasterAdmin();
 
     constructor() ERC1155("") {
         // The deployer is the initial on-chain Master Admin authority.
@@ -64,6 +68,56 @@ contract CarbonCreditToken is ERC1155, AccessControl, Pausable {
 
     function unpause() external onlyRole(DEFAULT_ADMIN_ROLE) {
         _unpause();
+    }
+
+    event MasterAdminTransferProposed(address indexed currentMasterAdmin, address indexed proposedMasterAdmin);
+    event MasterAdminTransferred(address indexed previousMasterAdmin, address indexed newMasterAdmin);
+
+    // The root role cannot be granted, revoked, or renounced through generic
+    // AccessControl methods. Root rotation requires an explicit two-step handoff.
+    function grantRole(bytes32 role, address account) public override {
+        if (role == DEFAULT_ADMIN_ROLE) revert MasterAdminTransferRequired();
+        super.grantRole(role, account);
+    }
+
+    function revokeRole(bytes32 role, address account) public override {
+        if (role == DEFAULT_ADMIN_ROLE) revert MasterAdminTransferRequired();
+        super.revokeRole(role, account);
+    }
+
+    function renounceRole(bytes32 role, address callerConfirmation) public override {
+        if (role == DEFAULT_ADMIN_ROLE) revert MasterAdminTransferRequired();
+        super.renounceRole(role, callerConfirmation);
+    }
+
+    function proposeMasterAdmin(address proposedMasterAdmin) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (proposedMasterAdmin == address(0) || proposedMasterAdmin == msg.sender) revert InvalidMasterAdmin();
+        pendingMasterAdmin = proposedMasterAdmin;
+        _previousMasterAdminForTransfer = msg.sender;
+        emit MasterAdminTransferProposed(msg.sender, proposedMasterAdmin);
+    }
+
+    function acceptMasterAdmin() external {
+        if (msg.sender != pendingMasterAdmin) revert InvalidMasterAdmin();
+        address previousMasterAdmin = msg.sender == address(0) ? address(0) : getRoleMemberPlaceholder();
+        // The current root is the sole account holding DEFAULT_ADMIN_ROLE.
+        // AccessControl does not enumerate members, so the previous root is
+        // supplied by the pending handoff record below.
+        _completeMasterAdminTransfer(previousMasterAdmin, msg.sender);
+    }
+
+    address private _previousMasterAdminForTransfer;
+
+    function _completeMasterAdminTransfer(address previousMasterAdmin, address newMasterAdmin) private {
+        _revokeRole(DEFAULT_ADMIN_ROLE, previousMasterAdmin);
+        _grantRole(DEFAULT_ADMIN_ROLE, newMasterAdmin);
+        pendingMasterAdmin = address(0);
+        _previousMasterAdminForTransfer = address(0);
+        emit MasterAdminTransferred(previousMasterAdmin, newMasterAdmin);
+    }
+
+    function getRoleMemberPlaceholder() private view returns (address) {
+        return _previousMasterAdminForTransfer;
     }
 
     function _update(address from, address to, uint256[] memory ids, uint256[] memory values)
