@@ -10,6 +10,15 @@ const OPERATIONS = new Set([
 ]);
 const STATUSES = new Set(["PENDING", "SUBMITTED", "CONFIRMED", "FAILED"]);
 
+const AMOUNT_OPERATIONS = new Set(["CREDIT_ISSUANCE", "CREDIT_TRANSFER", "CREDIT_RETIREMENT"]);
+
+function validOptionalAddress(value, fieldName) {
+  if (value == null || value === "") return null;
+  const address = String(value).trim();
+  if (!/^0x[a-fA-F0-9]{40}$/.test(address)) throw new TypeError(`${fieldName} must be a valid EVM address.`);
+  return address;
+}
+
 function createBlockchainTransactionTable(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS blockchain_transactions (
@@ -55,6 +64,15 @@ function createTransactionIntent(db, input) {
   const projectId = input.projectId == null ? null : Number(input.projectId);
   if (projectId !== null && (!Number.isSafeInteger(projectId) || projectId <= 0)) {
     throw new TypeError("projectId must be a positive safe integer.");
+  }
+  const fromAddress = validOptionalAddress(input.fromAddress, "fromAddress");
+  const toAddress = validOptionalAddress(input.toAddress, "toAddress");
+  const amount = input.amount == null ? null : String(input.amount).trim();
+  if (AMOUNT_OPERATIONS.has(operation) && (!amount || !/^[1-9]\\d*$/.test(amount))) {
+    throw new TypeError("Credit operations require a positive whole-number amount.");
+  }
+  if (input.createdBy != null && (!Number.isSafeInteger(Number(input.createdBy)) || Number(input.createdBy) <= 0)) {
+    throw new TypeError("createdBy must be a positive safe integer.");
   }
 
   const existing = db.prepare("SELECT * FROM blockchain_transactions WHERE idempotencyKey = ?").get(idempotencyKey);
