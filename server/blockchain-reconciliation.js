@@ -71,6 +71,11 @@ async function reconcileSubmittedTransactions(db, { minConfirmations } = {}) {
     const gasUsed = parseQuantity(receipt.gasUsed, "receipt gas used");
     const receiptStatus = Number(parseQuantity(receipt.status, "receipt status"));
     if (receiptStatus !== 0 && receiptStatus !== 1) throw new Error("Blockchain RPC returned an unsupported receipt status.");
+    const confirmations = latestBlock >= receiptBlock ? latestBlock - receiptBlock + 1n : 0n;
+    if (confirmations < BigInt(requiredConfirmations)) {
+      summary.awaitingConfirmations += 1;
+      continue;
+    }
     if (receiptStatus === 0) {
       transitionTransaction(db, transaction.id, "FAILED", {
         errorMessage: "Transaction reverted on the configured blockchain network.",
@@ -79,11 +84,6 @@ async function reconcileSubmittedTransactions(db, { minConfirmations } = {}) {
         receiptStatus
       });
       summary.failed += 1;
-      continue;
-    }
-    const confirmations = latestBlock >= receiptBlock ? latestBlock - receiptBlock + 1n : 0n;
-    if (confirmations < BigInt(requiredConfirmations)) {
-      summary.awaitingConfirmations += 1;
       continue;
     }
     transitionTransaction(db, transaction.id, "CONFIRMED", {
