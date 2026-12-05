@@ -1,0 +1,113 @@
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+
+describe("CarbonCreditToken", function () {
+  async function deployFixture() {
+    const [admin, registrar, verifier, issuer, seller, buyer] = await ethers.getSigners();
+    const Token = await ethers.getContractFactory("CarbonCreditToken");
+    const token = await Token.deploy();
+
+    const registrarRole = await token.PROJECT_REGISTRAR_ROLE();
+    const verifierRole = await token.VERIFIER_ROLE();
+    const issuerRole = await token.ISSUER_ROLE();
+
+    await token.grantRole(registrarRole, registrar.address);
+    await token.grantRole(verifierRole, verifier.address);
+    await token.grantRole(issuerRole, issuer.address);
+
+    return { token, admin, registrar, verifier, issuer, seller, buyer };
+  }
+
+  const projectRef = ethers.id("CARBONCHAIN-PROJECT-001");
+  const verificationHash = ethers.id("VERIFICATION-RECORD-001");
+  const issuanceRef = ethers.id("ISSUANCE-RECORD-001");
+  const retirementRef = ethers.id("RETIREMENT-RECORD-001");
+  const metadataURI = "ipfs://bafybeigdyr-project-metadata";
+
+  it("grants only the deployer the initial administrator role", async function () {
+    const { token, admin, registrar } = await deployFixture();
+    expect(await token.hasRole(await token.DEFAULT_ADMIN_ROLE(), admin.address)).to.equal(true);
+    expect(await token.hasRole(await token.DEFAULT_ADMIN_ROLE(), registrar.address)).to.equal(false);
+  });
+
+  it("registers a project and assigns a unique token ID", async function () {
+    const { token, registrar } = await deployFixture();
+    await expect(token.connect(registrar).registerProject(projectRef, metadataURI))
+      .to.emit(token, "ProjectRegistered")
+      .withArgs(projectRef, 1, metadataURI);
+
+    const project = await token.getProject(projectRef);
+    expect(project.tokenId).to.equal(1);
+    expect(project.registered).to.equal(true);
+    expect(project.verified).to.equal(false);
+    expect(await token.uri(1)).to.equal(metadataURI);
+  });
+
+  it("prevents duplicate project registration", async function () {
+    const { token, registrar } = await deployFixture();
+    await token.connect(registrar).registerProject(projectRef, metadataURI);
+    await expect(token.connect(registrar).registerProject(projectRef, metadataURI))
+      .to.be.revertedWithCustomError(token, "ProjectAlreadyRegistered");
+  });
+
+  it("prevents unauthorized verification and issuance before verification", async function () {
+    const { token, registrar, issuer, seller, buyer } = await deployFixture();
+    await token.connect(registrar).registerProject(projectRef, metadataURI);
+
+    await expect(token.connect(registrar).recordProjectVerification(projectRef, verificationHash))
+      .to.be.reverted;
+
+    await expect(token.connect(issuer).issueCredits(projectRef, seller.address, 100, issuanceRef))
+      .to.be.revertedWithCustomError(token, "ProjectNotVerified");
+  });
+
+  it("issues only verified credits and prevents replayed issuance references", async function () {
+    const { token, registrar, verifier, issuer, seller } = await deployFixture();
+    await token.connect(registrar).registerProject(projectRef, metadataURI);
+    await token.connect(verifier).recordProjectVerification(projectRef, verificationHash);
+
+    await expect(token.connect(issuer).issueCredits(projectRef, seller.address, 100, issuanceRef))
+      .to.emit(token, "CreditsIssued")
+      .withArgs(projectRef, 1, seller.address, 100, issuanceRef);
+
+    expect(await token.balanceOf(seller.address, 1)).to.equal(100);
+    await expect(token.connect(issuer).issueCredits(projectRef, seller.address, 100, issuanceRef))
+      .to.be.revertedWithCustomError(token, "ReferenceAlreadyUsed");
+  });
+
+  it("allows holders to transfer credits", async function () {
+    const { token, registrar, verifier, issuer, seller, buyer } = await deployFixture();
+    await token.connect(registrar).registerProject(projectRef, metadataURI);
+    await token.connect(verifier).recordProjectVerification(projectRef, verificationHash);
+    await token.connect(issuer).issueCredits(projectRef, seller.address, 100, issuanceRef);
+
+    await token.connect(seller).safeTransferFrom(seller.address, buyer.address, 1, 25, "0x");
+    expect(await token.balanceOf(seller.address, 1)).to.equal(75);
+    expect(await token.balanceOf(buyer.address, 1)).to.equal(25);
+  });
+
+  it("permanently retires a holder's credits by burning them", async function () {
+    const { token, registrar, verifier, issuer, seller } = await deployFixture();
+    await token.connect(registrar).registerProject(projectRef, metadataURI);
+    await token.connect(verifier).recordProjectVerification(projectRef, verificationHash);
+    await token.connect(issuer).issueCredits(projectRef, seller.address, 100, issuanceRef);
+
+    await expect(token.connect(seller).retireCredits(1, 30, retirementRef))
+      .to.emit(token, "CreditsRetired")
+      .withArgs(projectRef, 1, seller.address, 30, retirementRef);
+
+    expect(await token.balanceOf(seller.address, 1)).to.equal(70);
+    await expect(token.connect(seller).retireCredits(1, 30, retirementRef))
+      .to.be.revertedWithCustomError(token, "ReferenceAlreadyUsed");
+  });
+
+  it("prevents issuing more credits after a project is deactivated", async function () {
+    const { token, registrar, verifier, issuer, seller } = await deployFixture();
+    await token.connect(registrar).registerProject(projectRef, metadataURI);
+    await token.connect(verifier).recordProjectVerification(projectRef, verificationHash);
+    await token.connect(verifier).setProjectActive(projectRef, false);
+
+    await expect(token.connect(issuer).issueCredits(projectRef, seller.address, 1, issuanceRef))
+      .to.be.revertedWithCustomError(token, "ProjectInactive");
+  });
+});
