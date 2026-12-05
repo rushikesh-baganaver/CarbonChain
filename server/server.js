@@ -792,11 +792,14 @@ app.post("/api/projects/:id/blockchain-registration/submitted", requireAuth, asy
     const projectId = Number(req.params.id);
     if (!Number.isSafeInteger(projectId) || projectId <= 0) return res.status(400).json({ message: "Invalid project ID." });
     const verified = await verifyProjectRegistrationTransaction(db, { actorId:req.user.id, projectId, transactionHash:req.body.transactionHash });
-    const intent = createTransactionIntent(db, verified);
-    const transaction = intent.transaction.status === "PENDING" ? transitionTransaction(db,intent.transaction.id,"SUBMITTED",{transactionHash:verified.transactionHash}) : intent.transaction;
-    db.prepare("UPDATE blockchain_project_registration_intents SET status=? WHERE id=? AND status=?").run("SUBMITTED",verified.intentId,"PREPARED");
-    db.prepare("UPDATE projects SET blockchainProjectRef=?,blockchainRegistrationStatus=?,blockchainRegistrationTx=? WHERE id=?").run(verified.projectRef,"SUBMITTED",verified.transactionHash,projectId);
-    db.prepare("INSERT INTO blockchain_governance_audit (actorId,targetUserId,action,detailsJson) VALUES (?,?,?,?)").run(req.user.id,req.user.id,"PROJECT_REGISTRATION_TRANSACTION_SUBMITTED",JSON.stringify({projectId,projectRef:verified.projectRef,transactionHash:verified.transactionHash,transactionId:transaction.id}));
+    const transaction=db.transaction(() => {
+      const intent=createTransactionIntent(db,verified);
+      const row=intent.transaction.status==="PENDING" ? transitionTransaction(db,intent.transaction.id,"SUBMITTED",{transactionHash:verified.transactionHash}) : intent.transaction;
+      db.prepare("UPDATE blockchain_project_registration_intents SET status=? WHERE id=? AND status=?").run("SUBMITTED",verified.intentId,"PREPARED");
+      db.prepare("UPDATE projects SET blockchainProjectRef=?,blockchainRegistrationStatus=?,blockchainRegistrationTx=? WHERE id=?").run(verified.projectRef,"SUBMITTED",verified.transactionHash,projectId);
+      db.prepare("INSERT INTO blockchain_governance_audit (actorId,targetUserId,action,detailsJson) VALUES (?,?,?,?)").run(req.user.id,req.user.id,"PROJECT_REGISTRATION_TRANSACTION_SUBMITTED",JSON.stringify({projectId,projectRef:verified.projectRef,transactionHash:verified.transactionHash,transactionId:row.id}));
+      return row;
+    })();
     return res.status(201).json({ message:"Project registration transaction verified and recorded. Wait for blockchain confirmations.", transaction, project:db.prepare("SELECT * FROM projects WHERE id=?").get(projectId) });
   } catch (error) { return res.status(400).json({ message:error.message }); }
 });
