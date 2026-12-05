@@ -145,6 +145,27 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
     }catch(e){res.status(400).json({message:e.message});}
   });
 
+
+  app.get("/api/blockchain/retirement-intents/:requestId",requireAuth,async(req,res)=>{
+    try{
+      const request=db.prepare("SELECT * FROM retirement_requests WHERE id=? AND userId=?").get(Number(req.params.requestId),req.user.id);
+      if(!request)return res.status(404).json({message:"Retirement request not found."});
+      if(request.status!=="Approved"||request.blockchainStatus!=="AWAITING_HOLDER_TRANSACTION")return res.status(409).json({message:"Request is not approved for on-chain retirement."});
+      const holder=walletFor(req.user.id);if(!holder)throw new Error("Link and verify the holder wallet first.");
+      const ready=await chain.assertReady(),token=db.prepare("SELECT onchainTokenId,projectId FROM carbon_credits WHERE tokenId=?").get(request.tokenId);
+      if(!token)throw new Error("Credit batch is not linked to the blockchain.");
+      const onchainId=token.onchainTokenId||String(token.projectId),quantity=positiveInteger(request.credits,"Retirement quantity");
+      const balance=await ready.contract.balanceOf(holder.address,BigInt(onchainId));
+      if(balance<BigInt(quantity))throw new Error("The linked wallet does not hold enough on-chain credits.");
+      const reference=request.onchainReference||("0x"+crypto.randomBytes(32).toString("hex"));
+      const humanReference=request.retirementReference||("RET-CHAIN-"+request.id);
+      const data=chain.encodeRetirement(onchainId,quantity,reference);
+      const op=saveOp("RETIREMENT",req.user.id,holder.address,{requestId:request.id,holderAddress:holder.address,onchainTokenId:onchainId,onchainReference:reference,humanReference},request.projectId,request.tokenId,quantity);
+      db.prepare("UPDATE retirement_requests SET retirementReference=?,onchainReference=? WHERE id=?").run(humanReference,reference,request.id);
+      res.json({transaction:envelope(op,data),retirementReference:humanReference,message:"Submit this burn transaction from the holder wallet. Portfolio balances change only after receipt verification."});
+    }catch(e){res.status(400).json({message:e.message});}
+  });
+
   app.get("/api/blockchain/operations/:id",requireAuth,(req,res)=>{
     const op=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(Number(req.params.id));
     if(!op)return res.status(404).json({message:"Operation not found."});
@@ -193,7 +214,23 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
           if(avail.changes!==1)throw new Error("Marketplace availability changed before reconciliation.");
           db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,type) VALUES (?,?,?,?,?,'SELL')").run(p.sellerId,op.tokenId,op.quantity,p.price,total);
           db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,type) VALUES (?,?,?,?,?,'BUY')").run(p.buyerId,op.tokenId,op.quantity,p.price,total);updateOp(ev);
-        }else throw new Error("This operation type is not yet supported by the confirmation endpoint.");
+        }else if(op.operationType==="RETIREMENT"){
+          const ev=event(verified,"CreditsRetired",a=>a.holder.toLowerCase()===p.holderAddress.toLowerCase()&&a.tokenId===BigInt(p.onchainTokenId)&&a.amount===BigInt(op.quantity)&&a.reference.toLowerCase()===p.onchainReference.toLowerCase()&&a.retiredBy.toLowerCase()===op.walletAddress.toLowerCase());
+          if(!ev)throw new Error("Expected CreditsRetired event not found.");
+          const request=db.prepare("SELECT * FROM retirement_requests WHERE id=?").get(p.requestId);
+          if(!request||request.blockchainStatus!=="AWAITING_HOLDER_TRANSACTION")throw new Error("Retirement request is no longer awaiting an on-chain transaction.");
+          const holding=db.prepare("SELECT * FROM portfolio WHERE userId=? AND tokenId=?").get(request.userId,request.tokenId);
+          if(!holding||Number(holding.creditsOwned)<Number(request.credits))throw new Error("Portfolio balance is insufficient.");
+          db.prepare("UPDATE portfolio SET creditsOwned=creditsOwned-? WHERE id=?").run(request.credits,holding.id);
+          db.prepare("DELETE FROM portfolio WHERE id=? AND creditsOwned<=0").run(holding.id);
+          db.prepare("INSERT INTO retirements (projectId,userId,tokenId,credits,amount,reason,retirementReference,retiredAt,onchainReference,txHash,chainId,blockNumber,logIndex,contractAddress) VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP,?,?,?,?,?,?)")
+            .run(request.projectId,request.userId,request.tokenId,request.credits,request.credits,request.reason,p.humanReference,p.onchainReference,txHash,verified.chainId,verified.receipt.blockNumber,ev.logIndex,verified.contractAddress);
+          db.prepare("UPDATE projects SET retiredCredits=retiredCredits+? WHERE id=?").run(request.credits,request.projectId);
+          db.prepare("UPDATE retirement_requests SET blockchainStatus='CONFIRMED',retirementTxHash=?,retirementChainId=?,retirementBlockNumber=? WHERE id=?").run(txHash,verified.chainId,verified.receipt.blockNumber,request.id);
+          const totals=db.prepare("SELECT issuedCredits,retiredCredits FROM projects WHERE id=?").get(request.projectId);
+          if(Number(totals.issuedCredits)>0&&Number(totals.retiredCredits)>=Number(totals.issuedCredits))db.prepare("UPDATE projects SET status='Retired' WHERE id=?").run(request.projectId);
+          updateOp(ev);
+        }else throw new Error("This operation type is not supported by the confirmation endpoint.");
       })();
       res.json({message:"Receipt verified and database reconciled.",txHash,chainId:verified.chainId,blockNumber:verified.receipt.blockNumber});
     }catch(e){res.status(400).json({message:e.message||"Transaction reconciliation failed."});}
