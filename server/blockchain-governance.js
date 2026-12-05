@@ -16,7 +16,7 @@ function createBlockchainGovernanceTables(db) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       userId INTEGER NOT NULL,
       permission TEXT NOT NULL,
-      grantedBy INTEGER NOT NULL,
+      grantedBy INTEGER,
       grantedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       revokedBy INTEGER,
       revokedAt TEXT,
