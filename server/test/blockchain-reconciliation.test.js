@@ -120,6 +120,19 @@ test("marks a mined reverted transaction failed with receipt metadata", async ()
   db.close();
 });
 
+test("waits for finality before marking a reverted receipt failed", async () => {
+  const db = setup();
+  addSubmitted(db);
+  mockRpc({
+    latest: "0x65",
+    receipt: { transactionHash: HASH, blockNumber: "0x64", gasUsed: "0x5208", status: "0x0" }
+  });
+  const result = await reconcileSubmittedTransactions(db, { minConfirmations: 3 });
+  assert.equal(result.awaitingConfirmations, 1);
+  assert.equal(db.prepare("SELECT status FROM blockchain_transactions").get().status, "SUBMITTED");
+  db.close();
+});
+
 test("rejects a mismatched RPC chain before checking receipts", async () => {
   const db = setup();
   addSubmitted(db);
