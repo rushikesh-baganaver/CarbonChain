@@ -38,6 +38,8 @@ function App() {
   const [editingProjectId, setEditingProjectId] = useState(null);
   const [managedUsers, setManagedUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(false);
+  const [adminPortfolio, setAdminPortfolio] = useState({ holdings: [], totalCredits: 0, totalSpent: 0, accountCount: 0 });
+  const [adminPortfolioLoading, setAdminPortfolioLoading] = useState(false);
 
   const [showForm, setShowForm] = useState(false);
   const [showMarketplace, setShowMarketplace] = useState(false);
@@ -56,6 +58,9 @@ function App() {
     carbonReduction: "",
     evidence: "",
   });
+
+  const isStaff = ["reviewer", "admin", "master_admin"].includes(currentUser?.role);
+  const isMasterAdmin = currentUser?.role === "master_admin";
 
   // =====================================================
   // FETCH PROJECTS
@@ -209,6 +214,26 @@ function App() {
     }
   };
 
+  const fetchAdminPortfolio = async () => {
+    try {
+      setAdminPortfolioLoading(true);
+      const response = await apiFetch(`${API_URL}/admin/portfolio`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Unable to load platform portfolios.");
+      setAdminPortfolio({
+        holdings: Array.isArray(data.holdings) ? data.holdings : [],
+        totalCredits: Number(data.totalCredits || 0),
+        totalSpent: Number(data.totalSpent || 0),
+        accountCount: Number(data.accountCount || 0),
+      });
+    } catch (error) {
+      console.error(error);
+      alert(error.message);
+    } finally {
+      setAdminPortfolioLoading(false);
+    }
+  };
+
   const changeUserRole = async (user, role) => {
     const action = role === "admin" ? "grant administrator access to" : "remove administrator access from";
     if (!window.confirm(`Are you sure you want to ${action} ${user.username}?`)) return;
@@ -247,6 +272,11 @@ function App() {
   useEffect(() => {
     if (currentUser?.role === "master_admin") fetchManagedUsers();
     else setManagedUsers([]);
+  }, [currentUser?.id, currentUser?.role]);
+
+  useEffect(() => {
+    if (["admin", "master_admin"].includes(currentUser?.role)) fetchAdminPortfolio();
+    else setAdminPortfolio({ holdings: [], totalCredits: 0, totalSpent: 0, accountCount: 0 });
   }, [currentUser?.id, currentUser?.role]);
 
   // =====================================================
@@ -691,7 +721,7 @@ function App() {
             DASHBOARD
         ================================================= */}
 
-        <h2>Dashboard</h2>
+        <h2>{isMasterAdmin ? "Master Admin Dashboard" : isStaff ? "Admin Dashboard" : "My Dashboard"}</h2>
 
         <div className="stats">
 
@@ -730,7 +760,7 @@ function App() {
 
         </div>
 
-        {currentUser.role === "master_admin" && (
+        {isMasterAdmin && (
           <section className="admin-users-section">
             <div className="section-header">
               <div><h2>Master Admin: Account Management</h2><p>Only you can grant or remove administrator privileges.</p></div>
@@ -759,6 +789,7 @@ function App() {
             WORKFLOW
         ================================================= */}
 
+        {!isStaff && (
         <section className="workflow">
 
           <h2>CarbonChain Workflow</h2>
@@ -796,6 +827,7 @@ function App() {
           </p>
 
         </section>
+        )}
 
         {/* =================================================
             PROJECTS
@@ -805,10 +837,9 @@ function App() {
 
           <div className="section-header">
 
-            <h2>
-              Environmental Projects
-            </h2>
+            <h2>{isStaff ? "Project Review & Oversight" : "My Environmental Projects"}</h2>
 
+            {!isStaff && (
             <button
               onClick={() => {
                 if (showForm) { setShowForm(false); resetForm(); }
@@ -819,6 +850,7 @@ function App() {
                 ? "Close Form"
                 : "+ Register Project"}
             </button>
+            )}
 
           </div>
 
@@ -826,7 +858,7 @@ function App() {
               REGISTRATION FORM
           ================================================= */}
 
-          {showForm && (
+          {!isStaff && showForm && (
 
             <form
               className="project-form"
@@ -1066,7 +1098,7 @@ function App() {
                       {project.status === "Pending Verification" && (
                         <>
                           {project.ownerId === currentUser.id && <button className="edit-btn" onClick={() => handleEditProject(project)}>Edit Project</button>}
-                          {project.ownerId === currentUser.id && <button
+                          {(project.ownerId === currentUser.id || isStaff) && <button
                             className="screen-btn"
                             disabled={actionId === `assess-${project.id}`}
                             onClick={() => assessProject(project.id)}
@@ -1188,6 +1220,7 @@ function App() {
             MARKETPLACE
         ================================================= */}
 
+        {!isStaff && (
         <section className="project-section">
 
           <div className="section-header">
@@ -1342,11 +1375,13 @@ function App() {
           )}
 
         </section>
+        )}
 
         {/* =================================================
             PORTFOLIO
         ================================================= */}
 
+        {!isStaff && (
         <section className="project-section">
 
           <div className="section-header">
@@ -1499,6 +1534,45 @@ function App() {
           )}
 
         </section>
+        )}
+
+        {isStaff && (
+          <section className="project-section admin-portfolio-section">
+            <div className="section-header">
+              <div>
+                <h2>Platform Credit Portfolios</h2>
+                <p className="section-note">Read-only overview of credit holdings across registered accounts.</p>
+              </div>
+              <button type="button" onClick={fetchAdminPortfolio} disabled={adminPortfolioLoading}>
+                {adminPortfolioLoading ? "Refreshing..." : "Refresh Portfolios"}
+              </button>
+            </div>
+            <div className="stats">
+              <div className="card"><h3>Credits Held</h3><p>{adminPortfolio.totalCredits} tCO₂e</p></div>
+              <div className="card"><h3>Total Buyer Spend</h3><p>₹{adminPortfolio.totalSpent.toLocaleString("en-IN")}</p></div>
+              <div className="card"><h3>Accounts Holding Credits</h3><p>{adminPortfolio.accountCount}</p></div>
+            </div>
+            {adminPortfolioLoading ? <div className="empty">Loading platform portfolios...</div> : adminPortfolio.holdings.length === 0 ? (
+              <div className="empty">No active credit holdings across accounts.</div>
+            ) : (
+              <div className="project-list">
+                {adminPortfolio.holdings.map((holding) => (
+                  <div className="project-card" key={holding.id}>
+                    <div className="project-info">
+                      <h3>{holding.name}</h3>
+                      <p><strong>Account:</strong> {holding.username} ({holding.email})</p>
+                      <p><strong>Token ID:</strong> {holding.tokenId}</p>
+                      <div className="credit-info">
+                        <span>Credits owned: <strong>{holding.creditsOwned}</strong> tCO₂e</span>
+                        <span>Total spent: ₹<strong>{Number(holding.totalSpent).toLocaleString("en-IN")}</strong></span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* =================================================
             RETIREMENT HISTORY
@@ -1506,9 +1580,9 @@ function App() {
 
         <section className="project-section">
           <div className="section-header">
-            <h2>Retirement History</h2>
+            <h2>{isStaff ? "Platform Retirement Ledger" : "My Retirement History"}</h2>
             <span className="section-note">
-              Permanent records of credits retired by this account
+              {isStaff ? "All retirement records across CarbonChain" : "Permanent records of credits retired by this account"}
             </span>
           </div>
 
@@ -1534,7 +1608,7 @@ function App() {
                         Credits retired: <strong>{record.credits}</strong> tCO₂e
                       </span>
                       <span>
-                        Retired by: <strong>{record.username}</strong>
+                        {isStaff ? "Account:" : "Retired by:"} <strong>{record.username}</strong>
                       </span>
                       <span>
                         Date:{" "}
@@ -1564,9 +1638,7 @@ function App() {
 
           <div className="section-header">
 
-            <h2>
-              Trading History
-            </h2>
+            <h2>{isStaff ? "Platform Trading History" : "My Trading History"}</h2>
 
             <button
               onClick={() =>
@@ -1612,10 +1684,9 @@ function App() {
                       </h3>
 
                       <p>
-                        <strong>
-                          Transaction:
-                        </strong>{" "}
-                        {trade.type}
+                        <strong>Transaction:</strong>{" "}{trade.type}
+                      </p>
+                      {isStaff && <p><strong>Buyer:</strong> {trade.username || "Unknown account"}</p>
                       </p>
 
                       <p>
