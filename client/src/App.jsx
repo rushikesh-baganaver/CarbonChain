@@ -434,6 +434,49 @@ function App() {
     }
   };
 
+  const issueProjectCredits = async (project) => {
+    const input = window.prompt("Enter approved credits to issue. Estimated reduction: " + project.carbonReduction + " tCO₂e", String(project.carbonReduction));
+    if (input === null) return;
+    const credits = Number(input);
+    if (!Number.isFinite(credits) || credits <= 0) return alert("Enter a valid positive credit quantity.");
+    await performAction(project.id, "issue", credits + " carbon credits issued.", { credits });
+  };
+
+  const tokenizeProject = async (project) => {
+    const input = window.prompt("Set initial selling price per credit (₹).", "500");
+    if (input === null) return;
+    const pricePerCredit = Number(input);
+    if (!Number.isFinite(pricePerCredit) || pricePerCredit <= 0) return alert("Enter a valid price greater than zero.");
+    await performAction(project.id, "tokenize", "Credits tokenized and listed at the admin-set price.", { pricePerCredit });
+  };
+
+  const updateCreditPrice = async (item) => {
+    const input = window.prompt("Current price ₹" + item.pricePerCredit + ". Enter new price per credit:", String(item.pricePerCredit));
+    if (input === null) return;
+    const pricePerCredit = Number(input);
+    if (!Number.isFinite(pricePerCredit) || pricePerCredit <= 0) return alert("Enter a valid price greater than zero.");
+    const reason = window.prompt("Reason for price change (optional):") || "";
+    try {
+      setActionId("price-" + item.tokenId);
+      const response = await apiFetch(`${API_URL}/credits/${encodeURIComponent(item.tokenId)}/price`, { method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify({pricePerCredit,reason}) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Unable to update price.");
+      await refreshData(); alert(data.message);
+    } catch (error) { alert(error.message); } finally { setActionId(null); }
+  };
+
+  const reviewRetirementRequest = async (request, decision) => {
+    const reviewNote = window.prompt(decision === "approve" ? "Approval note (optional):" : "Reason for rejection:");
+    if (reviewNote === null) return;
+    try {
+      setActionId("retirement-review-" + request.id);
+      const response = await apiFetch(`${API_URL}/retirement-requests/${request.id}/review`, { method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify({decision,reviewNote}) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Unable to review retirement request.");
+      await refreshData(); alert(data.message + (data.retirementReference ? "\nReference: " + data.retirementReference : ""));
+    } catch (error) { alert(error.message); } finally { setActionId(null); }
+  };
+
   // =====================================================
   // RUN PYTHON EVIDENCE SCREENING
   // =====================================================
@@ -577,63 +620,20 @@ function App() {
     }
   };
 
-  // =====================================================
-  // RETIRE CREDITS OWNED BY THE SIGNED-IN BUYER
-  // =====================================================
-
+  // Buyers request retirement; an administrator approves and executes it.
   const handleRetireCredits = async (holding) => {
-    const input = window.prompt(
-      `How many credits do you want to permanently retire?\\n\\nOwned: ${holding.creditsOwned} tCO₂e`
-    );
-
+    const input = window.prompt("Credits to submit for retirement review. Owned: " + holding.creditsOwned + " tCO₂e");
     if (input === null) return;
-
     const quantity = Number(input);
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      alert("Please enter a valid positive number.");
-      return;
-    }
-
-    if (quantity > Number(holding.creditsOwned)) {
-      alert("You cannot retire more credits than you own.");
-      return;
-    }
-
-    const confirmed = window.confirm(
-      `Retire ${quantity} tCO₂e permanently? This action cannot be reversed.`
-    );
-    if (!confirmed) return;
-
+    if (!Number.isFinite(quantity) || quantity <= 0 || quantity > Number(holding.creditsOwned)) return alert("Enter a valid quantity within your owned balance.");
     const reason = window.prompt("Reason for retirement (optional):") || "";
-
     try {
-      setActionId(`retire-${holding.tokenId}`);
-
-      const response = await apiFetch(`${API_URL}/portfolio/retire`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          tokenId: holding.tokenId,
-          credits: quantity,
-          reason: reason.trim() || null,
-        }),
-      });
-
+      setActionId("retire-" + holding.tokenId);
+      const response = await apiFetch(`${API_URL}/retirement-requests`, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({tokenId:holding.tokenId,credits:quantity,reason:reason.trim() || null}) });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.message || "Failed to retire carbon credits.");
-      }
-
-      await refreshData();
-      alert(
-        `Retirement successful.\\n\\nCredits retired: ${data.creditsRetired} tCO₂e\\nReference: ${data.retirementReference}`
-      );
-    } catch (error) {
-      console.error(error);
-      alert(error.message);
-    } finally {
-      setActionId(null);
-    }
+      if (!response.ok) throw new Error(data.message || "Failed to submit retirement request.");
+      await refreshData(); alert(data.message);
+    } catch (error) { alert(error.message); } finally { setActionId(null); }
   };
 
   // =====================================================
