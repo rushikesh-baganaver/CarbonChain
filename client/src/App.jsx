@@ -748,6 +748,17 @@ function App() {
     if (blockchainStatus?.enabled) {
       try {
         setActionId("tokenize-" + project.id);
+        if (currentUser?.role === "master_admin") {
+          const capResponse = await apiFetch(API_URL + "/master-admin/blockchain/issuance-cap-intents", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId: project.id }),
+          });
+          const capData = await capResponse.json().catch(() => ({}));
+          if (capResponse.ok) {
+            await sendAndConfirmBlockchainOperation(capData.transaction.operationId, capData.transaction);
+          } else if (!String(capData.message || "").includes("already set")) {
+            throw new Error(capData.message || "Could not authorize the project's issuance cap.");
+          }
+        }
         const response = await apiFetch(API_URL + "/blockchain/issuance-intents", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ projectId: project.id, pricePerCredit }),
