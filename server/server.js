@@ -678,6 +678,30 @@ app.post("/api/marketplace/buy", requireAuth, (req, res) => {
   }
 });
 
+app.patch("/api/credits/:tokenId/price", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => {
+  try {
+    const tokenId = String(req.params.tokenId || "").trim();
+    const newPrice = validPositiveNumber(req.body.pricePerCredit);
+    const reason = String(req.body.reason || "").trim().slice(0,500) || null;
+    if (!newPrice) return res.status(400).json({ message: "Price must be greater than zero." });
+    const token = db.prepare("SELECT * FROM carbon_credits WHERE tokenId = ?").get(tokenId);
+    if (!token) return res.status(404).json({ message: "Credit token not found." });
+    if (Number(token.pricePerCredit) === newPrice) return res.status(400).json({ message: "The new price matches the current price." });
+    const update = db.transaction(() => {
+      db.prepare("UPDATE carbon_credits SET pricePerCredit = ? WHERE tokenId = ?").run(newPrice, tokenId);
+      db.prepare("INSERT INTO credit_price_history (tokenId,oldPrice,newPrice,changedBy,reason) VALUES (?,?,?,?,?)").run(tokenId,token.pricePerCredit,newPrice,req.user.id,reason);
+    });
+    update();
+    return res.json({ message: "Price updated and audit record created.", tokenId, oldPrice: token.pricePerCredit, newPrice });
+  } catch (error) { return errorResponse(res,error,"Failed to update credit price."); }
+});
+
+app.get("/api/credits/:tokenId/price-history", requireAuth, (req, res) => {
+  try {
+    const history = db.prepare("SELECT h.*,u.username AS changedByName FROM credit_price_history h JOIN users u ON u.id=h.changedBy WHERE h.tokenId=? ORDER BY h.id DESC").all(String(req.params.tokenId));
+    return res.json({ history });
+  } catch (error) { return errorResponse(res,error,"Failed to load price history."); }
+});
 // ======================================================
 // USER-SPECIFIC PORTFOLIO AND TRADE HISTORY
 // ======================================================
@@ -754,54 +778,67 @@ app.get("/api/trades", requireAuth, (req, res) => {
 
 // Retire credits owned by a buyer, not all credits belonging to a project.
 // Request body: { userId, tokenId, credits, reason? }
-app.post("/api/portfolio/retire", requireAuth, (req, res) => {
+app.post("/api/retirement-requests", requireAuth, (req, res) => {
   try {
-    const user = req.user;
-    const { tokenId } = req.body;
+    const tokenId = String(req.body.tokenId || "").trim();
     const quantity = validPositiveNumber(req.body.credits);
-    const reason = req.body.reason ? String(req.body.reason).trim() : null;
-    if (!tokenId) return res.status(400).json({ message: "Token ID is required." });
-    if (!quantity) return res.status(400).json({ message: "Retirement quantity must be positive." });
-
-    const holding = db.prepare("SELECT * FROM portfolio WHERE userId = ? AND tokenId = ?").get(user.id, tokenId);
-    if (!holding || Number(holding.creditsOwned) < quantity) {
-      return res.status(400).json({ message: "You do not own enough credits to retire this amount." });
-    }
-    const token = db.prepare("SELECT * FROM carbon_credits WHERE tokenId = ?").get(tokenId);
+    const reason = req.body.reason ? String(req.body.reason).trim().slice(0,500) : null;
+    if (!tokenId || !quantity) return res.status(400).json({ message: "Token ID and a positive credit quantity are required." });
+    const holding = db.prepare("SELECT * FROM portfolio WHERE userId=? AND tokenId=?").get(req.user.id,tokenId);
+    if (!holding || Number(holding.creditsOwned)<quantity) return res.status(400).json({ message: "You do not own enough credits to request retirement." });
+    const pending = db.prepare("SELECT id FROM retirement_requests WHERE userId=? AND tokenId=? AND status='Pending'").get(req.user.id,tokenId);
+    if (pending) return res.status(409).json({ message: "You already have a pending request for this token." });
+    const token = db.prepare("SELECT * FROM carbon_credits WHERE tokenId=?").get(tokenId);
     if (!token) return res.status(404).json({ message: "Carbon token not found." });
+    const result = db.prepare("INSERT INTO retirement_requests (userId,tokenId,projectId,credits,reason) VALUES (?,?,?,?,?)").run(req.user.id,tokenId,token.projectId,quantity,reason);
+    return res.status(201).json({ message: "Retirement request submitted for admin review.", requestId: result.lastInsertRowid });
+  } catch (error) { return errorResponse(res,error,"Failed to submit retirement request."); }
+});
 
-    const retirementReference = `RET-${user.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-    const retire = db.transaction(() => {
-      db.prepare("UPDATE portfolio SET creditsOwned = creditsOwned - ? WHERE id = ?").run(quantity, holding.id);
-      const remaining = Number(holding.creditsOwned) - quantity;
-      if (remaining <= 0) {
-        db.prepare("DELETE FROM portfolio WHERE id = ?").run(holding.id);
-      }
-      db.prepare(`
-        INSERT INTO retirements (projectId,userId,tokenId,credits,amount,reason,retirementReference,retiredAt)
-        VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
-      `).run(token.projectId, user.id, tokenId, quantity, quantity, reason, retirementReference);
-      db.prepare("UPDATE projects SET retiredCredits = retiredCredits + ? WHERE id = ?").run(quantity, token.projectId);
-      // A project is marked Retired only when all issued credits have been retired.
-      const totals = db.prepare("SELECT issuedCredits,retiredCredits FROM projects WHERE id = ?").get(token.projectId);
-      if (Number(totals.issuedCredits) > 0 && Number(totals.retiredCredits) >= Number(totals.issuedCredits)) {
-        db.prepare("UPDATE projects SET status = 'Retired' WHERE id = ?").run(token.projectId);
-      }
-    });
-    retire();
+app.get("/api/retirement-requests", requireAuth, (req, res) => {
+  try {
+    const isStaff = ["reviewer","admin","master_admin"].includes(req.user.role);
+    const rows = db.prepare("SELECT rr.*,u.username,u.email,p.name AS projectName FROM retirement_requests rr JOIN users u ON u.id=rr.userId JOIN projects p ON p.id=rr.projectId " + (isStaff ? "" : "WHERE rr.userId=? ") + "ORDER BY CASE rr.status WHEN 'Pending' THEN 0 ELSE 1 END,rr.id DESC").all(...(isStaff ? [] : [req.user.id]));
+    return res.json({ requests: rows });
+  } catch (error) { return errorResponse(res,error,"Failed to load retirement requests."); }
+});
 
-    res.status(201).json({
-      message: "Your carbon credits have been permanently retired.",
-      userId: user.id,
-      tokenId,
-      creditsRetired: quantity,
-      retirementReference
+app.patch("/api/retirement-requests/:id/review", requireAuth, requireRole("reviewer","admin","master_admin"), (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const decision = String(req.body.decision || "");
+    const note = String(req.body.reviewNote || "").trim().slice(0,500) || null;
+    if (!Number.isInteger(id) || id<=0) return res.status(400).json({ message: "Invalid request ID." });
+    if (!["approve","reject"].includes(decision)) return res.status(400).json({ message: "Decision must be approve or reject." });
+    const request = db.prepare("SELECT * FROM retirement_requests WHERE id=?").get(id);
+    if (!request) return res.status(404).json({ message: "Retirement request not found." });
+    if (request.status!=="Pending") return res.status(409).json({ message: "This request has already been reviewed." });
+    if (decision==="reject") {
+      db.prepare("UPDATE retirement_requests SET status='Rejected',reviewedBy=?,reviewNote=?,reviewedAt=CURRENT_TIMESTAMP WHERE id=? AND status='Pending'").run(req.user.id,note,id);
+      return res.json({ message: "Retirement request rejected." });
+    }
+    const holding = db.prepare("SELECT * FROM portfolio WHERE userId=? AND tokenId=?").get(request.userId,request.tokenId);
+    if (!holding || Number(holding.creditsOwned)<Number(request.credits)) return res.status(409).json({ message: "Buyer no longer has enough credits to fulfil this request." });
+    const retirementReference = "RET-" + request.userId + "-" + Date.now() + "-" + Math.random().toString(36).slice(2,8).toUpperCase();
+    const approve = db.transaction(() => {
+      const locked = db.prepare("UPDATE retirement_requests SET status='Approved',reviewedBy=?,reviewNote=?,reviewedAt=CURRENT_TIMESTAMP WHERE id=? AND status='Pending'").run(req.user.id,note,id);
+      if (locked.changes!==1) throw new Error("This request has already been reviewed.");
+      db.prepare("UPDATE portfolio SET creditsOwned=creditsOwned-? WHERE id=?").run(request.credits,holding.id);
+      if (Number(holding.creditsOwned)-Number(request.credits)<=0) db.prepare("DELETE FROM portfolio WHERE id=?").run(holding.id);
+      db.prepare("INSERT INTO retirements (projectId,userId,tokenId,credits,amount,reason,retirementReference,retiredAt) VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP)").run(request.projectId,request.userId,request.tokenId,request.credits,request.credits,request.reason,retirementReference);
+      db.prepare("UPDATE projects SET retiredCredits=retiredCredits+? WHERE id=?").run(request.credits,request.projectId);
+      const totals = db.prepare("SELECT issuedCredits,retiredCredits FROM projects WHERE id=?").get(request.projectId);
+      if (Number(totals.issuedCredits)>0 && Number(totals.retiredCredits)>=Number(totals.issuedCredits)) db.prepare("UPDATE projects SET status='Retired' WHERE id=?").run(request.projectId);
     });
+    approve();
+    return res.json({ message: "Retirement approved and executed.", retirementReference });
   } catch (error) {
-    return errorResponse(res, error, "Failed to retire carbon credits.");
+    if (error.message==="This request has already been reviewed.") return res.status(409).json({ message: error.message });
+    return errorResponse(res,error,"Failed to review retirement request.");
   }
 });
 
+app.post("/api/portfolio/retire", requireAuth, (req, res) => res.status(403).json({ message: "Direct retirement is disabled. Submit a retirement request for administrator approval." }));
 // Retirement ledger. Optional ?userId= filters records to one buyer.
 app.get("/api/retirements", requireAuth, (req, res) => {
   try {
