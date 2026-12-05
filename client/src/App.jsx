@@ -670,6 +670,7 @@ function App() {
     if (status === "Retired") {
       return "retired";
     }
+    if (status === "Cancelled") return "cancelled";
 
     return "pending";
   };
@@ -1225,7 +1226,7 @@ function App() {
 
                       )}
 
-                      {(project.ownerId === currentUser.id || ["admin", "master_admin"].includes(currentUser.role)) && <button
+                      {project.status !== "Cancelled" && (project.ownerId === currentUser.id || ["admin", "master_admin"].includes(currentUser.role)) && <button
                         className="delete-btn"
                         disabled={
                           actionId ===
