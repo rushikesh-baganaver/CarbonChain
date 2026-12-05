@@ -35,6 +35,7 @@ async function readProject(contractAddress,projectRef,request=rpcRequest) {
   };
 }
 async function context(db,actorId,permission,request=rpcRequest) {
+  if(process.env.BLOCKCHAIN_ENABLED!=="true") throw new Error("Set BLOCKCHAIN_ENABLED=true before preparing blockchain transactions.");
   const user=db.prepare("SELECT id,role FROM users WHERE id=?").get(Number(actorId));
   if(!user||!["reviewer","admin","master_admin"].includes(user.role)) throw new Error("An authorised Reviewer or Admin account is required.");
   const root=db.prepare("SELECT rootUserId FROM master_admin_guard WHERE id=1").get();
