@@ -500,7 +500,16 @@ app.get("/api/stats", requireAuth, (req, res) => {
       FROM projects ${isReviewer ? "WHERE status <> 'Cancelled'" : "WHERE ownerId = ? AND status <> 'Cancelled'"}
     `;
     const stats = isReviewer ? db.prepare(query).get() : db.prepare(query).get(req.user.id);
-    res.json({ ...stats, verifiedProjects: stats.verifiedProjects || 0 });
+    const tradeFilter = isReviewer ? "WHERE t.type = 'BUY'" : "WHERE t.type = 'BUY' AND t.userId = ?";
+    const transactionStats = db.prepare(`
+      SELECT COUNT(*) AS completedTransactions,
+             COALESCE(SUM(t.totalAmount),0) AS transactionVolume
+      FROM trades t
+      JOIN carbon_credits c ON c.tokenId = t.tokenId
+      JOIN projects p ON p.id = c.projectId
+      ${tradeFilter}
+    `).get(...(isReviewer ? [] : [req.user.id]));
+    res.json({ ...stats, ...transactionStats, verifiedProjects: stats.verifiedProjects || 0 });
   } catch (error) {
     return errorResponse(res, error, "Failed to fetch dashboard statistics.");
   }
