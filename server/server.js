@@ -319,8 +319,13 @@ app.post("/api/auth/logout", requireAuth, (req, res) => {
 });
 // Only the original master administrator can view accounts or change admin privileges.
 app.get("/api/admin/users", requireAuth, requireRole("master_admin"), (req, res) => {
-  const users = db.prepare("SELECT id, username, email, role, createdAt FROM users WHERE email IS NOT NULL ORDER BY id ASC").all();
-  return res.json({ users });
+  try {
+    // Do not select createdAt here: older local databases may predate that column.
+    const users = db.prepare("SELECT id, username, email, role FROM users WHERE email IS NOT NULL ORDER BY id ASC").all();
+    return res.json({ users });
+  } catch (error) {
+    return errorResponse(res, error, "Failed to load registered accounts.");
+  }
 });
 
 app.patch("/api/admin/users/:id/role", requireAuth, requireRole("master_admin"), (req, res) => {
