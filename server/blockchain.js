@@ -101,8 +101,11 @@ async function getBlockchainStatus() {
       return status;
     }
   }
+  status.writesEnabled = enabled && status.connected && status.contractDeployed;
   status.message = status.contractConfigured
-    ? "Blockchain RPC and contract are reachable. Transaction writes are not enabled."
+    ? status.writesEnabled
+      ? "Blockchain RPC and contract are reachable. MetaMask transaction preparation is enabled; users must review and sign each transaction."
+      : "Blockchain RPC and contract are reachable, but blockchain transaction writes are disabled. Set BLOCKCHAIN_ENABLED=true only when ready."
     : "Blockchain RPC is reachable. Configure BLOCKCHAIN_CONTRACT_ADDRESS to check the deployed contract.";
   return status;
 }
