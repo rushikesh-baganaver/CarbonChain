@@ -95,6 +95,11 @@ CarbonChain/
 │   ├── server.js
 │   ├── package.json
 │   └── package-lock.json
+├── oracle/
+│   ├── main.py
+│   ├── requirements.txt
+│   ├── test_oracle.py
+│   └── README.md
 ├── .gitignore
 ├── package.json
 └── package-lock.json
