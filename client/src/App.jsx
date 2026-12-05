@@ -51,6 +51,9 @@ function App() {
   const [databaseLoading, setDatabaseLoading] = useState(false);
   const [databaseConfirmation, setDatabaseConfirmation] = useState("");
   const [databaseResult, setDatabaseResult] = useState(null);
+  const [legacyDemoAccount, setLegacyDemoAccount] = useState(null);
+  const [legacyDemoReferences, setLegacyDemoReferences] = useState(null);
+  const [legacyDemoLoading, setLegacyDemoLoading] = useState(false);
 
   const [showForm, setShowForm] = useState(false);
   const [showMarketplace, setShowMarketplace] = useState(true);
@@ -285,6 +288,31 @@ function App() {
   };
 
 
+
+  const fetchLegacyDemoAccount = async () => {
+    try {
+      const response=await apiFetch(API_URL+"/master-admin/database/legacy-demo");
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(data.message||"Unable to inspect legacy demo account.");
+      setLegacyDemoAccount(data.account);setLegacyDemoReferences(data.references);
+    }catch(error){console.error(error);alert(error.message);}
+  };
+  const removeLegacyDemoAccount = async () => {
+    if(!legacyDemoAccount)return;
+    const confirmation=window.prompt("This removes only the legacy Demo Buyer account and its linked personal records. A backup is created first. Type REMOVE DEMO BUYER to continue.");
+    if(confirmation!=="REMOVE DEMO BUYER")return;
+    try{
+      setLegacyDemoLoading(true);
+      const response=await apiFetch(API_URL+"/master-admin/database/legacy-demo",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirmation})});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(data.message||"Unable to remove legacy demo account.");
+      alert(data.message+" Backup: "+data.backupFile);
+      setLegacyDemoAccount(null);setLegacyDemoReferences(null);
+      await Promise.all([fetchDatabaseOverview(),fetchManagedUsers()]);
+    }catch(error){alert(error.message);}
+    finally{setLegacyDemoLoading(false);}
+  };
+
   const fetchDatabaseOverview = async () => {
     try {
       setDatabaseLoading(true);
@@ -362,7 +390,7 @@ function App() {
   }, [currentUser?.id, currentUser?.role]);
 
   useEffect(() => {
-    if (currentUser?.role === "master_admin" && currentPage === "accounts") fetchDatabaseOverview();
+    if (currentUser?.role === "master_admin" && currentPage === "accounts") { fetchDatabaseOverview(); fetchLegacyDemoAccount(); }
   }, [currentUser?.id, currentUser?.role, currentPage]);
 
   useEffect(() => {
@@ -902,6 +930,22 @@ function App() {
           </div>
 
         </div>
+        )}
+
+
+        {currentPage === "accounts" && isMasterAdmin && legacyDemoAccount && (
+          <section className="project-section database-control-section">
+            <div className="section-header">
+              <div><h2>Legacy Demo Account</h2><p>This is the old built-in Demo Buyer record, not a registered user. It is no longer needed for normal CarbonChain operation.</p></div>
+              <span className="role-badge">Legacy account</span>
+            </div>
+            <div className="database-warning">
+              <p><strong>{legacyDemoAccount.username}</strong> · Database account ID: {legacyDemoAccount.id}</p>
+              <p>Linked records: {legacyDemoReferences ? Object.entries(legacyDemoReferences).map(([key,value])=>key.replace(/_/g," ")+": "+value).join(" · ") : "Loading..."}</p>
+              <p>A backup is created first. Only this exact legacy account and its linked personal records are removed. Projects are preserved.</p>
+              <button type="button" className="delete-btn" disabled={legacyDemoLoading} onClick={removeLegacyDemoAccount}>{legacyDemoLoading?"Removing...":"Remove legacy Demo Buyer account"}</button>
+            </div>
+          </section>
         )}
 
         {currentPage === "accounts" && isMasterAdmin && (
