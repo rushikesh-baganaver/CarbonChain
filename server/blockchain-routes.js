@@ -119,6 +119,22 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
     }catch(e){res.status(400).json({message:e.message});}
   });
 
+  app.post("/api/master-admin/blockchain/issuance-cap-intents",requireAuth,requireRole("master_admin"),async(req,res)=>{
+    try{
+      const {wallet,ready}=await masterWallet(req.user.id);
+      const projectId=Number(req.body.projectId),project=db.prepare("SELECT * FROM projects WHERE id=?").get(projectId);
+      if(!project)return res.status(404).json({message:"Project not found."});
+      if(project.status!=="Issued"||Number(project.tokenizedCredits)>0)return res.status(409).json({message:"Project must be issued and not already tokenized."});
+      const cap=positiveInteger(project.issuedCredits,"Verified issued credit quantity");
+      if(db.prepare("SELECT id FROM blockchain_operations WHERE operationType='ISSUANCE' AND projectId=? AND status IN ('PENDING','SUBMITTED','CONFIRMED')").get(projectId))return res.status(409).json({message:"An issuance operation already exists for this project."});
+      const currentCap=await ready.contract.issuanceCap(BigInt(projectId));
+      if(currentCap===BigInt(cap))return res.status(409).json({message:"The exact Master Admin issuance cap is already set."});
+      const data=chain.encodeIssuanceCap(projectId,cap);
+      const op=saveOp("ISSUANCE_CAP",req.user.id,wallet.address,{projectId,onchainTokenId:String(projectId),cap,data},projectId,null,cap);
+      res.status(201).json({message:"Master Admin cap transaction prepared. No issuer can mint more or less than this approved amount.",transaction:envelope(op,data),currentCap:String(currentCap),approvedCap:cap});
+    }catch(e){res.status(400).json({message:e.message});}
+  });
+
   app.post("/api/blockchain/issuance-intents",requireAuth,requireRole("reviewer","admin","master_admin"),async(req,res)=>{
     try{
       const id=Number(req.body.projectId),project=db.prepare("SELECT * FROM projects WHERE id=?").get(id);
@@ -130,7 +146,10 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       const issuer=walletFor(req.user.id);if(!issuer)throw new Error("Issuer must verify a wallet.");
       if(!(await chain.hasRole("ISSUER_ROLE",issuer.address)))throw new Error("Master Admin has not delegated ISSUER_ROLE to this wallet.");
       const sellerId=project.ownerId||req.user.id,seller=walletFor(sellerId);if(!seller)throw new Error("Project owner must verify a wallet to receive credits.");
-      const ready=await chain.assertReady(),tokenId="CC-"+id+"-"+Date.now(),data=chain.encodeIssuance(seller.address,id,credits);
+      const ready=await chain.assertReady();
+      const approvedCap=await ready.contract.issuanceCap(BigInt(id));
+      if(approvedCap!==BigInt(credits))throw new Error("The Master Admin must set the exact on-chain issuance cap to "+credits+" before a delegated issuer can mint this project.");
+      const tokenId="CC-"+id+"-"+Date.now(),data=chain.encodeIssuance(seller.address,id,credits);
       const op=saveOp("ISSUANCE",req.user.id,issuer.address,{projectId:id,sellerId,recipient:seller.address,tokenId,onchainTokenId:String(id),credits,price,data},id,tokenId,credits);
       res.status(201).json({message:"Submit this transaction from the delegated issuer wallet. The database balance is created only after receipt verification.",tokenId,transaction:envelope(op,data)});
     }catch(e){res.status(400).json({message:e.message});}
@@ -280,6 +299,9 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
         }else if(op.operationType==="ROLE_UPDATE"){
           const ev=event(verified,"OperationalRoleUpdated",a=>a.account.toLowerCase()===p.targetAddress.toLowerCase()&&a.role.toLowerCase()===chain.ROLE_HASHES[p.role].toLowerCase()&&a.enabled===p.enabled&&a.changedBy.toLowerCase()===op.walletAddress.toLowerCase());
           if(!ev)throw new Error("Expected OperationalRoleUpdated event not found.");updateOp(ev);
+        }else if(op.operationType==="ISSUANCE_CAP"){
+          const ev=event(verified,"ProjectIssuanceCapSet",a=>a.tokenId===BigInt(p.onchainTokenId)&&a.cap===BigInt(p.cap)&&a.changedBy.toLowerCase()===op.walletAddress.toLowerCase());
+          if(!ev)throw new Error("Expected ProjectIssuanceCapSet event not found.");updateOp(ev);
         }else if(op.operationType==="ISSUANCE"){
           const ev=event(verified,"CreditsIssued",a=>a.recipient.toLowerCase()===p.recipient.toLowerCase()&&a.tokenId===BigInt(p.onchainTokenId)&&a.amount===BigInt(p.credits)&&a.issuedBy.toLowerCase()===op.walletAddress.toLowerCase());
           if(!ev)throw new Error("Expected CreditsIssued event not found.");
