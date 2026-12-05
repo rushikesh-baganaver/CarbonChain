@@ -179,6 +179,7 @@ function markLifecycleTransactionFailed(db,transaction) {
     db.prepare("UPDATE blockchain_project_lifecycle_intents SET status='FAILED' WHERE projectId=? AND operation='CREDIT_ISSUANCE' AND status='SUBMITTED'").run(Number(transaction.projectId));
   } else if(transaction.operation==="PROJECT_REGISTRATION") {
     db.prepare("UPDATE projects SET blockchainRegistrationStatus='FAILED' WHERE id=? AND blockchainRegistrationTx=?").run(Number(transaction.projectId),transaction.transactionHash);
+    db.prepare("UPDATE blockchain_project_registration_intents SET status='FAILED' WHERE projectId=? AND status='SUBMITTED'").run(Number(transaction.projectId));
   }
 }
 
