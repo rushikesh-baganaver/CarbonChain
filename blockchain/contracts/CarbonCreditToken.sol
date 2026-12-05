@@ -125,6 +125,37 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
     }
 
     /**
+     * Restrict every third-party ERC-1155 transfer path to a Master Admin
+     * delegated MARKET_OPERATOR_ROLE holder. This closes the inherited
+     * safeTransferFrom/safeBatchTransferFrom bypass after role revocation.
+     * Holders can always transfer their own tokens directly.
+     */
+    function safeTransferFrom(address from, address to, uint256 tokenId, uint256 amount, bytes memory data)
+        public
+        override
+    {
+        if (msg.sender != from) {
+            _checkRole(MARKET_OPERATOR_ROLE, msg.sender);
+            if (!isApprovedForAll(from, msg.sender)) revert("Holder approval required");
+        }
+        _safeTransferFrom(from, to, tokenId, amount, data);
+    }
+
+    function safeBatchTransferFrom(
+        address from,
+        address to,
+        uint256[] memory tokenIds,
+        uint256[] memory amounts,
+        bytes memory data
+    ) public override {
+        if (msg.sender != from) {
+            _checkRole(MARKET_OPERATOR_ROLE, msg.sender);
+            if (!isApprovedForAll(from, msg.sender)) revert("Holder approval required");
+        }
+        _safeBatchTransferFrom(from, to, tokenIds, amounts, data);
+    }
+
+    /**
      * A delegated marketplace operator may transfer on behalf of a holder only
      * after the holder explicitly approves this contract operator.
      */
