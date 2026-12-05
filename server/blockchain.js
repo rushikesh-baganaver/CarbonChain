@@ -1,0 +1,150 @@
+const {
+  Contract,
+  Interface,
+  JsonRpcProvider,
+  getAddress,
+  isAddress,
+  keccak256,
+  toUtf8Bytes,
+  verifyMessage
+} = require("ethers");
+
+const ABI = [
+  "function masterAdmin() view returns (address)",
+  "function hasRole(bytes32 role,address account) view returns (bool)",
+  "function balanceOf(address account,uint256 id) view returns (uint256)",
+  "function totalSupply(uint256 id) view returns (uint256)",
+  "function knownProjectToken(uint256 id) view returns (bool)",
+  "function setOperationalRole(address account,bytes32 role,bool enabled)",
+  "function issueCredits(address recipient,uint256 tokenId,uint256 amount)",
+  "function retireCredits(uint256 tokenId,uint256 amount,bytes32 reference)",
+  "function safeTransferFrom(address from,address to,uint256 id,uint256 amount,bytes data)",
+  "function pausePlatform()",
+  "function unpausePlatform()",
+  "function paused() view returns (bool)",
+  "event OperationalRoleUpdated(address indexed account,bytes32 indexed role,bool enabled,address indexed changedBy)",
+  "event CreditsIssued(address indexed recipient,uint256 indexed tokenId,uint256 amount,address indexed issuedBy)",
+  "event CreditsRetired(address indexed holder,uint256 indexed tokenId,uint256 amount,bytes32 indexed reference,address retiredBy)",
+  "event TransferSingle(address indexed operator,address indexed from,address indexed to,uint256 id,uint256 value)",
+  "event TransferBatch(address indexed operator,address indexed from,address indexed to,uint256[] ids,uint256[] values)"
+];
+
+const ROLE_NAMES = ["ADMIN_ROLE", "REVIEWER_ROLE", "ISSUER_ROLE", "MARKET_OPERATOR_ROLE", "RETIREMENT_OPERATOR_ROLE"];
+const ROLE_HASHES = Object.fromEntries(ROLE_NAMES.map((name) => [name, keccak256(toUtf8Bytes(name))]));
+const iface = new Interface(ABI);
+let providerCache;
+let contractCache;
+
+function config() {
+  const enabled = String(process.env.BLOCKCHAIN_ENABLED || "false").toLowerCase() === "true";
+  const rpcUrl = String(process.env.BLOCKCHAIN_RPC_URL || process.env.RPC_URL || "").trim();
+  const contractAddress = String(process.env.BLOCKCHAIN_CONTRACT_ADDRESS || "").trim();
+  const chainId = Number(process.env.BLOCKCHAIN_CHAIN_ID || process.env.CHAIN_ID || 0);
+  const confirmations = Math.max(1, Number(process.env.BLOCKCHAIN_CONFIRMATIONS || 1));
+  const configured = Boolean(rpcUrl && contractAddress && chainId > 0 && isAddress(contractAddress));
+  return { enabled, configured, rpcUrl, contractAddress, chainId, confirmations };
+}
+
+function getProvider() {
+  const cfg = config();
+  if (!cfg.enabled) throw new Error("Blockchain integration is disabled.");
+  if (!cfg.configured) throw new Error("Blockchain configuration is incomplete. Set BLOCKCHAIN_RPC_URL, BLOCKCHAIN_CHAIN_ID and BLOCKCHAIN_CONTRACT_ADDRESS.");
+  if (!providerCache) providerCache = new JsonRpcProvider(cfg.rpcUrl, cfg.chainId, { staticNetwork: true });
+  return providerCache;
+}
+
+function getContract() {
+  if (!contractCache) contractCache = new Contract(config().contractAddress, ABI, getProvider());
+  return contractCache;
+}
+
+async function assertReady() {
+  const cfg = config();
+  if (!cfg.enabled) throw new Error("Blockchain integration is disabled.");
+  if (!cfg.configured) throw new Error("Blockchain configuration is incomplete.");
+  const provider = getProvider();
+  const network = await provider.getNetwork();
+  if (Number(network.chainId) !== cfg.chainId) throw new Error("RPC chain ID does not match BLOCKCHAIN_CHAIN_ID.");
+  const code = await provider.getCode(cfg.contractAddress);
+  if (!code || code === "0x") throw new Error("No contract is deployed at BLOCKCHAIN_CONTRACT_ADDRESS on the configured chain.");
+  const contract = getContract();
+  const root = await contract.masterAdmin();
+  return { cfg, provider, contract, masterAdmin: getAddress(root), chainId: Number(network.chainId), paused: await contract.paused() };
+}
+
+async function getStatus() {
+  const cfg = config();
+  if (!cfg.enabled) return { enabled: false, configured: cfg.configured, connected: false, message: "Blockchain is safely disabled. The application continues in prototype mode." };
+  if (!cfg.configured) return { enabled: true, configured: false, connected: false, message: "Blockchain is enabled in configuration but required RPC, chain ID or contract address is missing." };
+  try {
+    const ready = await assertReady();
+    return {
+      enabled: true, configured: true, connected: true, chainId: ready.chainId,
+      contractAddress: cfg.contractAddress, masterAdmin: ready.masterAdmin,
+      paused: ready.paused, confirmationsRequired: cfg.confirmations,
+      message: "Connected to the configured CarbonChain contract."
+    };
+  } catch (error) {
+    return { enabled: true, configured: true, connected: false, message: error.message };
+  }
+}
+
+function normalizeAddress(address) {
+  if (!isAddress(String(address || ""))) throw new Error("A valid EVM wallet address is required.");
+  return getAddress(address);
+}
+
+function verifyWalletMessage(message, signature) {
+  return getAddress(verifyMessage(message, signature));
+}
+
+async function hasRole(roleName, address) {
+  if (!ROLE_HASHES[roleName]) throw new Error("Unsupported operational role.");
+  const ready = await assertReady();
+  return ready.contract.hasRole(ROLE_HASHES[roleName], normalizeAddress(address));
+}
+
+function encodeRoleUpdate(address, roleName, enabled) {
+  if (!ROLE_HASHES[roleName]) throw new Error("Unsupported operational role.");
+  return iface.encodeFunctionData("setOperationalRole", [normalizeAddress(address), ROLE_HASHES[roleName], Boolean(enabled)]);
+}
+
+function encodeIssuance(recipient, tokenId, amount) {
+  return iface.encodeFunctionData("issueCredits", [normalizeAddress(recipient), BigInt(tokenId), BigInt(amount)]);
+}
+
+function encodeRetirement(tokenId, amount, reference) {
+  return iface.encodeFunctionData("retireCredits", [BigInt(tokenId), BigInt(amount), reference]);
+}
+
+function encodeTransfer(from, to, tokenId, amount) {
+  return iface.encodeFunctionData("safeTransferFrom", [normalizeAddress(from), normalizeAddress(to), BigInt(tokenId), BigInt(amount), "0x"]);
+}
+
+async function verifyTransactionReceipt(txHash) {
+  const ready = await assertReady();
+  if (!/^0x[0-9a-fA-F]{64}$/.test(String(txHash || ""))) throw new Error("A valid transaction hash is required.");
+  const receipt = await ready.provider.getTransactionReceipt(txHash);
+  if (!receipt) throw new Error("Transaction receipt was not found on the configured chain.");
+  if (Number(receipt.status) !== 1) throw new Error("The blockchain transaction failed.");
+  const currentBlock = await ready.provider.getBlockNumber();
+  const confirmations = currentBlock - Number(receipt.blockNumber) + 1;
+  if (confirmations < ready.cfg.confirmations) throw new Error("Transaction is not confirmed yet. Required confirmations: " + ready.cfg.confirmations + ".");
+  const events = [];
+  for (const log of receipt.logs || []) {
+    if (String(log.address).toLowerCase() !== ready.cfg.contractAddress.toLowerCase()) continue;
+    try {
+      const parsed = iface.parseLog(log);
+      if (parsed) events.push({ name: parsed.name, args: parsed.args, logIndex: log.index });
+    } catch (_) {
+      // Ignore unrelated contract logs.
+    }
+  }
+  return { receipt, events, confirmations, chainId: ready.chainId, contractAddress: getAddress(ready.cfg.contractAddress) };
+}
+
+module.exports = {
+  ABI, ROLE_NAMES, ROLE_HASHES, iface, config, getStatus, assertReady, getContract,
+  normalizeAddress, verifyWalletMessage, hasRole, encodeRoleUpdate, encodeIssuance,
+  encodeRetirement, encodeTransfer, verifyTransactionReceipt
+};
