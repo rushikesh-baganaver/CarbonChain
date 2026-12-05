@@ -666,6 +666,34 @@ function App() {
     }
   };
 
+  const registerProjectOnChain = async (project) => {
+    if (!window.ethereum) return alert("MetaMask was not detected. Install or unlock MetaMask first.");
+    if (!window.confirm("Prepare an on-chain registration for this project? MetaMask will ask you to review and sign a blockchain transaction. Gas fees apply.")) return;
+    try {
+      setActionId("chain-register-" + project.id);
+      const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+      const from = accounts?.[0];
+      if (!from) throw new Error("Connect the wallet linked to your CarbonChain account.");
+      const preparedResponse = await apiFetch(`${API_URL}/projects/${project.id}/blockchain-registration/prepare`, { method:"POST" });
+      const preparedData = await preparedResponse.json().catch(() => ({}));
+      if (!preparedResponse.ok) throw new Error(preparedData.message || "Could not prepare blockchain registration.");
+      const tx = preparedData.transaction;
+      const chainHex = await window.ethereum.request({ method:"eth_chainId" });
+      if (from.toLowerCase() !== tx.from.toLowerCase()) throw new Error("MetaMask account does not match your linked CarbonChain wallet.");
+      if (Number.parseInt(chainHex,16) !== Number(tx.chainId)) throw new Error("Switch MetaMask to the configured CarbonChain network.");
+      const transactionHash = await window.ethereum.request({ method:"eth_sendTransaction", params:[{ from, to:tx.contractAddress, data:tx.data }] });
+      const submittedResponse = await apiFetch(`${API_URL}/projects/${project.id}/blockchain-registration/submitted`, {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ transactionHash })
+      });
+      const submitted = await submittedResponse.json().catch(() => ({}));
+      if (!submittedResponse.ok) throw new Error("Transaction was sent (" + transactionHash + ") but CarbonChain could not verify its submission: " + (submitted.message || "unknown error") + ". Keep the hash for support.");
+      await refreshData();
+      alert("Project registration transaction submitted and recorded.\nTransaction: " + transactionHash + "\nThis is not yet a confirmed registration. Wait for blockchain confirmations.");
+    } catch (error) {
+      alert(error?.code === 4001 ? "You rejected the MetaMask transaction." : error.message);
+    } finally { setActionId(null); }
+  };
+
   const issueProjectCredits = async (project) => {
     const input = window.prompt("Enter approved credits to issue. Estimated reduction: " + project.carbonReduction + " tCO₂e", String(project.carbonReduction));
     if (input === null) return;
@@ -1573,6 +1601,12 @@ function App() {
                     ================================================= */}
 
                     <div className="project-actions">
+
+                      {project.status === "Pending Verification" && isStaff && !project.blockchainRegistrationTx && (
+                        <button className="screen-btn" disabled={actionId === `chain-register-${project.id}`} onClick={() => registerProjectOnChain(project)}>
+                          {actionId === `chain-register-${project.id}` ? "Waiting for MetaMask..." : "Register on Blockchain"}
+                        </button>
+                      )}
 
                       {project.status === "Pending Verification" && (
                         <>
