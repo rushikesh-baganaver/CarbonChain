@@ -1044,6 +1044,42 @@ function App() {
   };
 
   // =====================================================
+  const executeHolderRetirement = async (request) => {
+    try {
+      setActionId("retire-chain-" + request.id);
+      const response = await apiFetch(API_URL + "/blockchain/retirement-intents/" + request.id);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Could not prepare retirement.");
+      const txHash = await submitBlockchainTransaction(data.transaction);
+      const confirm = await apiFetch(API_URL + "/blockchain/operations/" + data.transaction.operationId + "/confirm", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
+      });
+      const result = await confirm.json().catch(() => ({}));
+      if (!confirm.ok) throw new Error(result.message || "Burn sent but not reconciled. Hash: " + txHash);
+      await Promise.all([refreshData(), fetchBlockchain()]);
+      alert("Retirement confirmed on-chain. " + txHash);
+    } catch (error) { alert(error.message); }
+    finally { setActionId(null); }
+  };
+
+  const executeDelegatedRetirement = async (request) => {
+    try {
+      setActionId("retire-delegated-" + request.id);
+      const response = await apiFetch(API_URL + "/blockchain/retirement-operator-intents/" + request.id, { method: "POST" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Could not prepare delegated retirement.");
+      const txHash = await submitBlockchainTransaction(data.transaction);
+      const confirm = await apiFetch(API_URL + "/blockchain/operations/" + data.transaction.operationId + "/confirm", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
+      });
+      const result = await confirm.json().catch(() => ({}));
+      if (!confirm.ok) throw new Error(result.message || "Burn sent but not reconciled. Hash: " + txHash);
+      await Promise.all([refreshData(), fetchBlockchain()]);
+      alert("Delegated retirement confirmed. " + txHash);
+    } catch (error) { alert(error.message); }
+    finally { setActionId(null); }
+  };
+
   // STATUS CLASS
   // =====================================================
 
@@ -2188,10 +2224,16 @@ function App() {
                     <p><strong>Credits:</strong> {request.credits} tCO₂e | <strong>Status:</strong> {request.status}</p>
                     {request.reason && <p><strong>Reason:</strong> {request.reason}</p>}
                     {request.reviewNote && <p><strong>Admin note:</strong> {request.reviewNote}</p>}
+                    {blockchainStatus?.enabled && request.status === "Approved" && request.blockchainStatus === "AWAITING_HOLDER_TRANSACTION" && (
+                      <button type="button" onClick={() => executeHolderRetirement(request)} disabled={actionId === "retire-chain-" + request.id}>Sign on-chain retirement</button>
+                    )}
                     {request.status === "Pending" && <div className="project-actions">
-                      <button className="verify-btn" onClick={() => reviewRetirementRequest(request,"approve")}>Approve & Retire</button>
+                      <button className="verify-btn" onClick={() => reviewRetirementRequest(request,"approve")}>{blockchainStatus?.enabled ? "Approve Request" : "Approve & Retire"}</button>
                       <button className="delete-btn" onClick={() => reviewRetirementRequest(request,"reject")}>Reject Request</button>
                     </div>}
+                    {blockchainStatus?.enabled && request.status === "Approved" && request.blockchainStatus === "AWAITING_HOLDER_TRANSACTION" && (
+                      <button type="button" onClick={() => executeDelegatedRetirement(request)} disabled={blockchainBusy}>Execute delegated burn (requires holder approval)</button>
+                    )}
                   </div></div>
                 ))}
               </div>
