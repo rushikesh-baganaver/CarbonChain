@@ -349,7 +349,7 @@ app.put("/api/projects/:id", requireAuth, (req, res) => {
 });
 app.get("/api/projects", requireAuth, (req, res) => {
   try {
-    const projects = ["reviewer", "admin"].includes(req.user.role)
+    const projects = ["reviewer", "admin", "master_admin"].includes(req.user.role)
       ? db.prepare("SELECT * FROM projects ORDER BY id ASC").all()
       : db.prepare("SELECT * FROM projects WHERE ownerId = ? OR ownerId IS NULL ORDER BY id ASC").all(req.user.id);
     res.json(projects);
@@ -360,7 +360,7 @@ app.get("/api/projects", requireAuth, (req, res) => {
 
 app.get("/api/stats", requireAuth, (req, res) => {
   try {
-    const isReviewer = ["reviewer", "admin"].includes(req.user.role);
+    const isReviewer = ["reviewer", "admin", "master_admin"].includes(req.user.role);
     const query = `
       SELECT
         COALESCE(SUM(CASE WHEN status IN ('Verified','Issued','Tokenized','Retired') THEN carbonReduction ELSE 0 END), 0) AS totalCarbonCredits,
@@ -502,7 +502,7 @@ app.get("/api/projects/:id/assessments", requireAuth, (req, res) => {
   }
 });
 
-app.put("/api/projects/:id/verify", requireAuth, requireRole("reviewer", "admin"), (req, res) => {
+app.put("/api/projects/:id/verify", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
@@ -521,7 +521,7 @@ app.put("/api/projects/:id/verify", requireAuth, requireRole("reviewer", "admin"
   }
 });
 
-app.put("/api/projects/:id/issue", requireAuth, requireRole("reviewer", "admin"), (req, res) => {
+app.put("/api/projects/:id/issue", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => {
   try {
     const id = Number(req.params.id);
     const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
