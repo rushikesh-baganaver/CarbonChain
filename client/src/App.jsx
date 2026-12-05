@@ -1261,6 +1261,7 @@ function App() {
             </div>
             <p className="muted">Wallet signatures prove ownership. CarbonChain never asks for or stores seed phrases or private keys. Every transaction is shown in MetaMask before it is sent.</p>
             {blockchainStatus?.enabled && !blockchainStatus?.connected && <p className="warning">Blockchain mode is enabled but RPC or contract verification failed. Do not submit transactions until this is fixed.</p>}
+            {blockchainStatus?.protectedRecords && !blockchainStatus?.enabled && <p className="warning">Blockchain mode is disabled while chain-linked records still exist. Database-only actions that could alter those records are protected. Re-enable the verified chain configuration before continuing.</p>}
             {blockchainStatus?.wallet && <div className="approval-box">
               <h3>Approve a delegated operator</h3>
               <p>Only approve an operator wallet you trust. This is separate from Master Admin role delegation and can be revoked by the holder.</p>
@@ -1996,7 +1997,7 @@ function App() {
 
                       <div className="project-actions">
 
-                        <button className="tokenize-btn" disabled={actionId === "buy-" + item.tokenId} onClick={() => handleBuyCredits(item.tokenId,item.availableCredits)}>{blockchainStatus?.enabled ? "Request On-chain Transfer" : "Buy Credits"}</button>
+                        <button className="tokenize-btn" disabled={actionId === "buy-" + item.tokenId} onClick={() => handleBuyCredits(item.tokenId,item.availableCredits)}>{blockchainStatus?.enabled || blockchainStatus?.protectedRecords ? "Request On-chain Transfer" : "Buy Credits"}</button>
                         {isStaff && <button className="edit-btn" disabled={actionId === "price-" + item.tokenId} onClick={() => updateCreditPrice(item)}>Change Credit Price</button>}
                         {["admin", "master_admin"].includes(currentUser.role) && <button className="delete-btn" disabled={actionId === "delete-" + item.projectId} onClick={() => handleDelete({id:item.projectId,name:item.name})}>Delete / Cancel Project</button>}
 
@@ -2406,7 +2407,7 @@ function App() {
                         </span>
 
                         <span>
-                          {trade.paymentStatus === "NOT_SETTLED" ? "Payment recorded:" : "Total:"} ₹
+                          {trade.paymentStatus === "NOT_SETTLED" ? "Paid:" : "Total:"} ₹
                           <strong>{Number(trade.totalAmount || 0).toLocaleString("en-IN")}</strong>
                         </span>
                         {trade.paymentStatus === "NOT_SETTLED" && <span>Indicative value: ₹{Number(trade.estimatedValue || 0).toLocaleString("en-IN")} · Payment not processed</span>}
