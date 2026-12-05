@@ -61,6 +61,23 @@ describe("CarbonCreditToken", function () {
     expect(await token.balanceOf(bob.address, 1001)).to.equal(8);
   });
 
+  it("allows a delegated market operator to transfer only after holder approval", async function () {
+    const { token, master, issuer, marketOperator, alice, bob } = await deployFixture();
+    await token.connect(master).setOperationalRole(issuer.address, await token.ISSUER_ROLE(), true);
+    await token.connect(master).setOperationalRole(marketOperator.address, await token.MARKET_OPERATOR_ROLE(), true);
+    await token.connect(issuer).issueCredits(alice.address, 1001, 25);
+    await expect(token.connect(marketOperator).transferCreditsFrom(alice.address, bob.address, 1001, 4))
+      .to.be.revertedWith("Holder approval required");
+    await token.connect(alice).setApprovalForAll(marketOperator.address, true);
+    await expect(token.connect(marketOperator).transferCreditsFrom(alice.address, bob.address, 1001, 4))
+      .to.emit(token, "TransferSingle");
+    expect(await token.balanceOf(alice.address, 1001)).to.equal(21);
+    expect(await token.balanceOf(bob.address, 1001)).to.equal(4);
+    await token.connect(master).setOperationalRole(marketOperator.address, await token.MARKET_OPERATOR_ROLE(), false);
+    await expect(token.connect(marketOperator).transferCreditsFrom(alice.address, bob.address, 1001, 1))
+      .to.be.revertedWithCustomError(token, "AccessControlUnauthorizedAccount");
+  });
+
   it("burns credits on retirement and prevents duplicate references", async function () {
     const { token, master, issuer, alice } = await deployFixture();
     await token.connect(master).setOperationalRole(issuer.address, await token.ISSUER_ROLE(), true);
