@@ -146,6 +146,58 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
   });
 
 
+
+  // Holders explicitly approve a delegated operator. Approval is separate from
+  // Master Admin role delegation and can be revoked by the holder at any time.
+  app.post("/api/blockchain/approval-intents",requireAuth,async(req,res)=>{
+    try{
+      const holder=walletFor(req.user.id);if(!holder)throw new Error("Verify the holder wallet first.");
+      const operatorAddress=chain.normalizeAddress(req.body.operatorAddress),approved=req.body.approved!==false;
+      const data=chain.encodeApproval(operatorAddress,approved),op=saveOp("APPROVAL",req.user.id,holder.address,{holderAddress:holder.address,operatorAddress,approved});
+      res.status(201).json({transaction:envelope(op,data),message:approved?"Submit this approval transaction from the holder wallet.":"Submit this revocation transaction from the holder wallet."});
+    }catch(e){res.status(400).json({message:e.message});}
+  });
+
+  app.post("/api/blockchain/marketplace/delegated-transfer-intents",requireAuth,requireRole("reviewer","admin","master_admin"),async(req,res)=>{
+    try{
+      const tokenId=String(req.body.tokenId||""),quantity=positiveInteger(req.body.credits,"Quantity");
+      const token=db.prepare("SELECT c.*,p.ownerId AS sellerId,p.status AS projectStatus FROM carbon_credits c JOIN projects p ON p.id=c.projectId WHERE c.tokenId=?").get(tokenId);
+      if(!token||token.projectStatus==="Cancelled"||!token.sellerId)return res.status(404).json({message:"Active seller listing not found."});
+      if(quantity>Number(token.availableCredits))return res.status(409).json({message:"Insufficient listed quantity."});
+      const operator=walletFor(req.user.id),seller=walletFor(token.sellerId),buyer=walletFor(Number(req.body.buyerId));
+      if(!operator||!seller||!buyer)throw new Error("Operator, seller and buyer must all verify their wallets.");
+      if(!(await chain.hasRole("MARKET_OPERATOR_ROLE",operator.address)))throw new Error("Master Admin has not delegated MARKET_OPERATOR_ROLE to this wallet.");
+      const ready=await chain.assertReady();
+      if(!(await ready.contract.isApprovedForAll(seller.address,operator.address)))throw new Error("The seller must approve this operator wallet with setApprovalForAll first.");
+      const onchainId=token.onchainTokenId||token.projectId;
+      const data=chain.encodeDelegatedTransfer(seller.address,buyer.address,onchainId,quantity);
+      const op=saveOp("MARKET_TRANSFER",req.user.id,operator.address,{sellerId:token.sellerId,buyerId:Number(req.body.buyerId),sellerAddress:seller.address,buyerAddress:buyer.address,price:token.pricePerCredit,onchainTokenId:String(onchainId),delegated:true},token.projectId,tokenId,quantity);
+      res.status(201).json({transaction:envelope(op,data),message:"Delegated transfer prepared. The seller's prior approval and Master Admin role delegation are both required. Payment remains off-chain."});
+    }catch(e){res.status(400).json({message:e.message});}
+  });
+
+  app.post("/api/blockchain/retirement-operator-intents/:requestId",requireAuth,requireRole("reviewer","admin","master_admin"),async(req,res)=>{
+    try{
+      const request=db.prepare("SELECT * FROM retirement_requests WHERE id=?").get(Number(req.params.requestId));
+      if(!request)return res.status(404).json({message:"Retirement request not found."});
+      if(request.status!=="Approved"||request.blockchainStatus!=="AWAITING_HOLDER_TRANSACTION")return res.status(409).json({message:"Retirement request is not approved and awaiting execution."});
+      const operator=walletFor(req.user.id),holder=walletFor(request.userId);
+      if(!operator||!holder)throw new Error("Operator and holder must verify their wallets.");
+      if(!(await chain.hasRole("RETIREMENT_OPERATOR_ROLE",operator.address)))throw new Error("Master Admin has not delegated RETIREMENT_OPERATOR_ROLE to this wallet.");
+      const ready=await chain.assertReady();
+      if(!(await ready.contract.isApprovedForAll(holder.address,operator.address)))throw new Error("Holder must approve this operator wallet with setApprovalForAll first.");
+      const token=db.prepare("SELECT onchainTokenId,projectId FROM carbon_credits WHERE tokenId=?").get(request.tokenId);
+      if(!token)throw new Error("Credit batch is not linked to the blockchain.");
+      const reference=request.onchainReference||("0x"+crypto.randomBytes(32).toString("hex"));
+      const humanReference=request.retirementReference||("RET-CHAIN-"+request.id);
+      const onchainId=token.onchainTokenId||token.projectId;
+      const data=chain.encodeDelegatedRetirement(holder.address,onchainId,positiveInteger(request.credits,"Retirement quantity"),reference);
+      const op=saveOp("RETIREMENT",req.user.id,operator.address,{requestId:request.id,holderAddress:holder.address,onchainTokenId:String(onchainId),onchainReference:reference,humanReference,delegated:true},request.projectId,request.tokenId,request.credits);
+      db.prepare("UPDATE retirement_requests SET retirementReference=?,onchainReference=? WHERE id=?").run(humanReference,reference,request.id);
+      res.status(201).json({transaction:envelope(op,data),message:"Delegated burn prepared. The holder's approval and Master Admin's role delegation are required."});
+    }catch(e){res.status(400).json({message:e.message});}
+  });
+
   app.get("/api/blockchain/retirement-intents/:requestId",requireAuth,async(req,res)=>{
     try{
       const request=db.prepare("SELECT * FROM retirement_requests WHERE id=? AND userId=?").get(Number(req.params.requestId),req.user.id);
@@ -188,7 +240,10 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       if(!tx||tx.from.toLowerCase()!==op.walletAddress.toLowerCase())throw new Error("Transaction sender does not match the authorized wallet.");
       const updateOp=(ev)=>db.prepare("UPDATE blockchain_operations SET status='CONFIRMED',txHash=?,chainId=?,blockNumber=?,logIndex=?,updatedAt=CURRENT_TIMESTAMP WHERE id=?").run(txHash,verified.chainId,verified.receipt.blockNumber,ev.logIndex,op.id);
       db.transaction(()=>{
-        if(op.operationType==="ROLE_UPDATE"){
+        if(op.operationType==="APPROVAL"){
+          const ev=event(verified,"ApprovalForAll",a=>a.account.toLowerCase()===p.holderAddress.toLowerCase()&&a.operator.toLowerCase()===p.operatorAddress.toLowerCase()&&a.approved===p.approved);
+          if(!ev)throw new Error("Expected ApprovalForAll event not found.");updateOp(ev);
+        }else if(op.operationType==="ROLE_UPDATE"){
           const ev=event(verified,"OperationalRoleUpdated",a=>a.account.toLowerCase()===p.targetAddress.toLowerCase()&&a.role.toLowerCase()===chain.ROLE_HASHES[p.role].toLowerCase()&&a.enabled===p.enabled&&a.changedBy.toLowerCase()===op.walletAddress.toLowerCase());
           if(!ev)throw new Error("Expected OperationalRoleUpdated event not found.");updateOp(ev);
         }else if(op.operationType==="ISSUANCE"){
