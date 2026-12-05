@@ -91,6 +91,8 @@ test("detects a configured contract with deployed bytecode", async () => {
   assert.equal(status.network, "sepolia");
   assert.equal(status.contractConfigured, true);
   assert.equal(status.contractDeployed, true);
+  assert.equal(status.writesEnabled, true);
+  assert.match(status.message, /MetaMask transaction preparation is enabled/);
   assert.equal(calls.length, 3);
 });
 
