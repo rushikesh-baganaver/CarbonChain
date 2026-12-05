@@ -45,8 +45,9 @@ function config() {
   const rpcUrl = String(process.env.BLOCKCHAIN_RPC_URL || process.env.RPC_URL || "").trim();
   const contractAddress = String(process.env.BLOCKCHAIN_CONTRACT_ADDRESS || "").trim();
   const chainId = Number(process.env.BLOCKCHAIN_CHAIN_ID || process.env.CHAIN_ID || 0);
-  const confirmations = Math.max(1, Number(process.env.BLOCKCHAIN_CONFIRMATIONS || 1));
-  const configured = Boolean(rpcUrl && contractAddress && chainId > 0 && isAddress(contractAddress));
+  const requestedConfirmations = Number(process.env.BLOCKCHAIN_CONFIRMATIONS || 1);
+  const confirmations = Number.isSafeInteger(requestedConfirmations) && requestedConfirmations > 0 ? requestedConfirmations : 1;
+  const configured = Boolean(rpcUrl && contractAddress && Number.isSafeInteger(chainId) && chainId > 0 && isAddress(contractAddress));
   return { enabled, configured, rpcUrl, contractAddress, chainId, confirmations };
 }
 
