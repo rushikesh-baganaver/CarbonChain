@@ -242,3 +242,12 @@ main > h2 { text-align: center; margin-bottom: 18px; }
   .database-preview ul,.database-result ul { columns:1; }
   .database-category { padding:11px; }
 }
+
+
+.wallet-connection-section { max-width: 980px; }
+.wallet-detail-card { display: grid; gap: 10px; padding: 18px; margin: 16px 0; border: 1px solid var(--border-color, #d8dee8); border-radius: 12px; overflow-wrap: anywhere; }
+.wallet-detail-card p { margin: 0; }
+.wallet-detail-card code, .wallet-connection-section code { overflow-wrap: anywhere; word-break: break-word; }
+.wallet-success { color: #16804a; font-weight: 600; }
+.wallet-warning { color: #986000; font-weight: 600; }
+.wallet-error { color: #b42318; font-weight: 600; }
