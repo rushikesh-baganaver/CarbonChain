@@ -1023,7 +1023,7 @@ function App() {
         {currentPage === "accounts" && isMasterAdmin && (
           <section className="admin-users-section">
             <div className="section-header">
-              <div><h2>Master Admin: Account Management</h2><p>Only you can grant or remove administrator privileges.</p></div>
+              <div><h2>Master Admin: Account Management</h2><p>Only the protected Master Admin root can assign User, Reviewer and Admin roles or delegate blockchain permissions.</p></div>
               <button type="button" onClick={fetchManagedUsers} disabled={usersLoading}>{usersLoading ? "Refreshing..." : "Refresh Accounts"}</button>
             </div>
             {usersLoading ? <p>Loading registered accounts...</p> : (
