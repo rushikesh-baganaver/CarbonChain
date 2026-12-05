@@ -757,6 +757,7 @@ app.post("/api/marketplace/buy", requireAuth, (req, res) => {
       WHERE c.tokenId = ?
     `).get(tokenId);
     if (!token) return res.status(404).json({ message: "Carbon token not found." });
+    if (token.contractAddress) return res.status(409).json({ message: "This credit batch is on-chain. Database-only purchases are disabled; use the wallet transfer workflow." });
     if (quantity > Number(token.availableCredits)) return res.status(400).json({ message: "Not enough credits available." });
 
     const sellerId = token.projectOwnerId || db.prepare("SELECT id FROM users WHERE role = 'master_admin' ORDER BY id LIMIT 1").get()?.id;
