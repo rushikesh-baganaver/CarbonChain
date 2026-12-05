@@ -1109,7 +1109,7 @@ function getLegacyDemoReferences(userId){return {
  retirements:db.prepare("SELECT COUNT(*) AS count FROM retirements WHERE userId=?").get(userId).count,
  retirement_requests:db.prepare("SELECT COUNT(*) AS count FROM retirement_requests WHERE userId=?").get(userId).count,
  notifications:db.prepare("SELECT COUNT(*) AS count FROM notifications WHERE userId=?").get(userId).count,
- price_history:db.prepare("SELECT COUNT(*) AS count FROM credit_price_history WHERE userId=?").get(userId).count,
+ price_history:db.prepare("SELECT COUNT(*) AS count FROM credit_price_history WHERE changedBy=?").get(userId).count,
  project_admin_audit:db.prepare("SELECT COUNT(*) AS count FROM project_admin_audit WHERE adminId=?").get(userId).count,
  project_cancellation_audit:db.prepare("SELECT COUNT(*) AS count FROM project_cancellation_audit WHERE cancelledBy=?").get(userId).count,
  owned_projects:db.prepare("SELECT COUNT(*) AS count FROM projects WHERE ownerId=?").get(userId).count,
@@ -1133,7 +1133,7 @@ app.delete("/api/master-admin/database/legacy-demo",requireAuth,requireRole("mas
    db.prepare("DELETE FROM retirements WHERE userId=?").run(account.id);
    db.prepare("DELETE FROM project_admin_audit WHERE adminId=?").run(account.id);
    db.prepare("DELETE FROM project_cancellation_audit WHERE cancelledBy=?").run(account.id);
-   db.prepare("DELETE FROM credit_price_history WHERE userId=?").run(account.id);
+   db.prepare("DELETE FROM credit_price_history WHERE changedBy=?").run(account.id);
    db.prepare("DELETE FROM notifications WHERE userId=?").run(account.id);
    db.prepare("DELETE FROM trades WHERE userId=?").run(account.id);
    db.prepare("DELETE FROM portfolio WHERE userId=?").run(account.id);
