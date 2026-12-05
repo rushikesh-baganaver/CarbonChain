@@ -322,6 +322,13 @@ app.post("/api/projects/:id/assess", async (req, res) => {
     if (!requiredFields.every((field) => Object.prototype.hasOwnProperty.call(result, field))) {
       return res.status(502).json({ message: "The Python service response is missing required assessment fields." });
     }
+    if (
+      typeof result.assessment_id !== "string" ||
+      !["READY_FOR_HUMAN_REVIEW", "NEEDS_MORE_INFORMATION"].includes(result.assessment_status) ||
+      !Array.isArray(result.checks)
+    ) {
+      return res.status(502).json({ message: "The Python service returned an unsupported assessment result." });
+    }
 
     const assessedAt = result.assessed_at || new Date().toISOString();
     const saveAssessment = db.transaction(() => {
@@ -623,12 +630,13 @@ app.delete("/api/projects/:id", (req, res) => {
       SELECT
         (SELECT COUNT(*) FROM trades t JOIN carbon_credits c ON c.tokenId = t.tokenId WHERE c.projectId = ?) AS tradeCount,
         (SELECT COUNT(*) FROM retirements WHERE projectId = ?) AS retirementCount,
-        (SELECT COUNT(*) FROM portfolio pf JOIN carbon_credits c ON c.tokenId = pf.tokenId WHERE c.projectId = ?) AS portfolioCount
-    `).get(id, id, id);
+        (SELECT COUNT(*) FROM portfolio pf JOIN carbon_credits c ON c.tokenId = pf.tokenId WHERE c.projectId = ?) AS portfolioCount,
+        (SELECT COUNT(*) FROM oracle_assessments WHERE projectId = ?) AS assessmentCount
+    `).get(id, id, id, id);
 
-    if (history.tradeCount > 0 || history.retirementCount > 0 || history.portfolioCount > 0) {
+    if (history.tradeCount > 0 || history.retirementCount > 0 || history.portfolioCount > 0 || history.assessmentCount > 0) {
       return res.status(409).json({
-        message: "This project cannot be deleted because it has transaction, portfolio, or retirement history.",
+        message: "This project cannot be deleted because it has transaction, portfolio, retirement, or evidence-screening history.",
         history
       });
     }
