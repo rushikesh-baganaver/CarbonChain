@@ -56,6 +56,9 @@ function App() {
   const [legacyDemoLoading, setLegacyDemoLoading] = useState(false);
   const [blockchainGovernance, setBlockchainGovernance] = useState({ rootUserId: null, permissions: [], delegations: [] });
   const [governanceLoading, setGovernanceLoading] = useState(false);
+  const [blockchainAudit, setBlockchainAudit] = useState([]);
+  const [blockchainTransactions, setBlockchainTransactions] = useState([]);
+  const [blockchainStatus, setBlockchainStatus] = useState(null);
 
   const [showForm, setShowForm] = useState(false);
   const [showMarketplace, setShowMarketplace] = useState(true);
@@ -280,6 +283,19 @@ function App() {
         permissions: Array.isArray(data.permissions) ? data.permissions : [],
         delegations: Array.isArray(data.delegations) ? data.delegations : []
       });
+      const [auditResponse, txResponse, statusResponse] = await Promise.all([
+        apiFetch(API_URL + "/master-admin/blockchain/audit?limit=100"),
+        apiFetch(API_URL + "/blockchain/transactions?limit=100"),
+        apiFetch(API_URL + "/blockchain/status")
+      ]);
+      const [auditData, txData, statusData] = await Promise.all([
+        auditResponse.json().catch(() => ({})),
+        txResponse.json().catch(() => ({})),
+        statusResponse.json().catch(() => ({}))
+      ]);
+      if (auditResponse.ok) setBlockchainAudit(Array.isArray(auditData.audit) ? auditData.audit : []);
+      if (txResponse.ok) setBlockchainTransactions(Array.isArray(txData.transactions) ? txData.transactions : []);
+      if (statusResponse.ok) setBlockchainStatus(statusData);
     } catch (error) { alert(error.message); }
     finally { setGovernanceLoading(false); }
   };
@@ -1084,8 +1100,45 @@ function App() {
                 </article>
               ))}
             </div>
+            <h3>Blockchain connection and emergency status</h3>
+            <div className="stats">
+              <div className="card"><h3>Integration</h3><p>{blockchainStatus?.enabled ? "Enabled" : "Disabled"}</p></div>
+              <div className="card"><h3>RPC connection</h3><p>{blockchainStatus?.connected ? "Connected" : "Not connected"}</p></div>
+              <div className="card"><h3>Network</h3><p>{blockchainStatus?.network || "Not configured"}</p></div>
+              <div className="card"><h3>Writes</h3><p>{blockchainStatus?.writesEnabled ? "Enabled" : "Disabled"}</p></div>
+            </div>
+            <p className="section-note">{blockchainStatus?.message || "Blockchain status has not been checked."}</p>
+            <h3>On-chain transaction monitor</h3>
+            {blockchainTransactions.length === 0 ? <div className="empty">No blockchain transaction records yet.</div> : (
+              <div className="project-list">
+                {blockchainTransactions.map(tx => (
+                  <article className="project-card" key={tx.id}>
+                    <div className="project-info">
+                      <h3>{tx.operation.replaceAll("_", " ")} <span className={`role-badge role-${tx.status.toLowerCase()}`}>{tx.status}</span></h3>
+                      <p><strong>Project:</strong> {tx.projectId ?? "N/A"} | <strong>Chain:</strong> {tx.chainId ?? "Not assigned"}</p>
+                      <p><strong>Transaction hash:</strong> {tx.transactionHash || "Not submitted"}</p>
+                      <p><strong>Created:</strong> {tx.createdAt}</p>
+                      {tx.errorMessage && <p><strong>Failure:</strong> {tx.errorMessage}</p>}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
             <h3>Governance audit history</h3>
-            <p className="section-note">Grant and revocation events are recorded in the protected governance audit table and can be inspected through the Master Admin audit API.</p>
+            {blockchainAudit.length === 0 ? <div className="empty">No governance changes recorded yet.</div> : (
+              <div className="project-list">
+                {blockchainAudit.map(entry => (
+                  <article className="project-card" key={entry.id}>
+                    <div className="project-info">
+                      <h3>{entry.action.replaceAll("_", " ")}</h3>
+                      <p><strong>Actor:</strong> {entry.actorName || "Deleted account"} | <strong>Target:</strong> {entry.targetName || "N/A"}</p>
+                      <p><strong>Permission:</strong> {entry.permission || "Account role"}</p>
+                      <p><strong>When:</strong> {entry.createdAt}</p>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
           </section>
         )}
 
