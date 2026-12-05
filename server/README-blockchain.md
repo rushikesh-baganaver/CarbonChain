@@ -140,3 +140,10 @@ It is read-only with respect to the blockchain. It does not send, replace or can
 - Chain mismatch or malformed RPC data: reconciliation stops with an error rather than changing the affected record.
 
 Configure `BLOCKCHAIN_CONFIRMATIONS` in `server/.env` (default is 1; use a larger value for a public test network). The Master Admin root is the only account allowed to run reconciliation. A reconciliation pass checks at most 100 submitted records. This is a receipt-status foundation; a production indexer will also need reorg handling, finality policy, retry scheduling and event-to-project reconciliation.
+## On-chain project registration (first application workflow)
+- An Admin/Reviewer with an active PROJECT_REGISTER application delegation can prepare registration for a project that is still Pending Verification. The protected application Master Admin root is also eligible, but the linked wallet must hold the on-chain PROJECT_REGISTRAR_ROLE.
+- The wallet must be linked to the signed-in CarbonChain account and use the configured chain. The backend checks deployed contract bytecode and the on-chain registrar role before returning calldata.
+- The browser sends the prepared call through MetaMask. The backend accepts the transaction hash only after checking the exact sender, destination contract, chain ID and calldata against the prepared intent.
+- The submitted transaction is recorded in the transaction ledger and the project stores its reference and transaction hash. The read-only status endpoint calls getProject(bytes32) to confirm registration and record its token ID.
+- The metadata URI is currently a stable application reference (carbonchain://projects/<id>), not an externally hosted evidence package. The contract stores a reference hash and URI; it does not validate evidence or environmental impact.
+- Project verification, credit issuance, ERC-1155 marketplace transfers and retirement remain separate simulated application workflows until their own transaction/consistency workflows are implemented.
