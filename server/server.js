@@ -7,6 +7,7 @@ const path = require("path");
 require("dotenv").config();
 const { getBlockchainStatus } = require("./blockchain");
 const { createBlockchainTransactionTable, listBlockchainTransactions } = require("./blockchain-transactions");
+const { reconcileSubmittedTransactions } = require("./blockchain-reconciliation");
 const {
   createWalletTables,
   createWalletChallenge,
@@ -522,6 +523,15 @@ app.delete("/api/master-admin/blockchain/delegations/:id", requireAuth, requireM
     return res.json(revokeDelegation(db, { actorId: req.user.id, delegationId: id }));
   } catch (error) {
     return res.status(error.code === "NOT_FOUND" ? 404 : 400).json({ message: error.message });
+  }
+});
+
+app.post("/api/master-admin/blockchain/reconcile", requireAuth, requireMasterAdminRoot, async (req, res) => {
+  try {
+    const summary = await reconcileSubmittedTransactions(db, { minConfirmations: req.body.minConfirmations });
+    return res.json({ message: "Submitted blockchain transactions were checked against on-chain receipts.", summary });
+  } catch (error) {
+    return res.status(503).json({ message: error.message });
   }
 });
 
