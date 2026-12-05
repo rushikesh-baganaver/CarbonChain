@@ -317,7 +317,10 @@ app.put("/api/projects/:id", requireAuth, (req, res) => {
 });
 app.get("/api/projects", requireAuth, (req, res) => {
   try {
-    res.json(db.prepare("SELECT * FROM projects WHERE ownerId = ? OR ownerId IS NULL ORDER BY id ASC").all(req.user.id));
+    const projects = ["reviewer", "admin"].includes(req.user.role)
+      ? db.prepare("SELECT * FROM projects ORDER BY id ASC").all()
+      : db.prepare("SELECT * FROM projects WHERE ownerId = ? OR ownerId IS NULL ORDER BY id ASC").all(req.user.id);
+    res.json(projects);
   } catch (error) {
     return errorResponse(res, error, "Failed to fetch projects.");
   }
