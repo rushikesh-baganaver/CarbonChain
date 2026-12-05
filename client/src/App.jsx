@@ -334,6 +334,7 @@ function App() {
         body: JSON.stringify({
           ...formData,
           carbonReduction: Number(formData.carbonReduction),
+          ...(isStaff ? { auditReason: window.prompt("Reason for this administrative project edit:") || "Administrative project update" } : {}),
         }),
       });
 
@@ -1343,11 +1344,8 @@ function App() {
 
                       <div className="project-actions">
 
-                        {isStaff ? (
-                          <button className="edit-btn" disabled={actionId === "price-" + item.tokenId} onClick={() => updateCreditPrice(item)}>Change Credit Price</button>
-                        ) : (
-                          <button className="tokenize-btn" disabled={actionId === "buy-" + item.tokenId} onClick={() => handleBuyCredits(item.tokenId,item.availableCredits)}>Buy Credits</button>
-                        )}
+                        <button className="tokenize-btn" disabled={actionId === "buy-" + item.tokenId} onClick={() => handleBuyCredits(item.tokenId,item.availableCredits)}>Buy Credits</button>
+                        {isStaff && <button className="edit-btn" disabled={actionId === "price-" + item.tokenId} onClick={() => updateCreditPrice(item)}>Change Credit Price</button>}
 
                       </div>
 
@@ -1587,6 +1585,22 @@ function App() {
                 ))}
               </div>
             )}
+          </section>
+        )}
+        {!isStaff && retirementRequests.length > 0 && (
+          <section className="project-section">
+            <div className="section-header"><h2>My Retirement Requests</h2></div>
+            <div className="project-list">
+              {retirementRequests.map((request) => (
+                <div className="project-card" key={request.id}>
+                  <div className="project-info"><h3>{request.projectName}</h3>
+                    <p><strong>Credits requested:</strong> {request.credits} tCO₂e</p>
+                    <p><strong>Status:</strong> {request.status}</p>
+                    {request.reviewNote && <p><strong>Admin note:</strong> {request.reviewNote}</p>}
+                  </div>
+                </div>
+              ))}
+            </div>
           </section>
         )}
         {/* =================================================
