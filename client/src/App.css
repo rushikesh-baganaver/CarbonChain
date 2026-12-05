@@ -70,3 +70,31 @@ main > h2 { text-align: center; margin-bottom: 18px; }
 @media (max-width: 560px) {
   .section-note { line-height: 1.4; }
 }
+
+
+.demo-user-control {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 16px;
+  color: #52605b;
+  font-size: 13px;
+}
+
+.demo-user-control select {
+  min-width: 150px;
+  padding: 7px 10px;
+  border: 1px solid #cbd5d1;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.demo-user-control small {
+  flex-basis: 100%;
+  text-align: center;
+  color: #7b8581;
+}
+
+.stats { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
