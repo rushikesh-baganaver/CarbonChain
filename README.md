@@ -279,16 +279,18 @@ credit issuance     issuance
 This is a proposed design, not a description of an implemented Python service. The Oracle still needs to be designed, developed, tested, and connected to the backend.
 
 ## 8. Planned blockchain integration
+The first Solidity implementation now lives in `blockchain/`. It includes an ERC-1155 carbon-credit contract, Master Admin-only operational-role delegation and revocation, issuance, wallet transfers, retirement burns, emergency pause controls, and a Hardhat test suite.
 
-The planned blockchain stage may include:
-- Solidity smart contracts for credit lifecycle operations.
-- Contract tests and local development using Hardhat.
-- A suitable test network.
+The contract is not yet connected to the Express/SQLite application and has not been deployed. Testnet RPC configuration, contract address, wallet verification, transaction persistence, marketplace settlement, and event reconciliation remain future integration work.
+
+The planned next blockchain stage includes:
+- A backend chain adapter with strict chain-ID and contract-address validation.
+- Persistent transaction intents and transaction hashes.
+- Marketplace settlement/escrow design and ERC-1155 transfer reconciliation.
+- On-chain retirement reconciliation with the existing administrator-reviewed retirement workflow.
 - Wallet connection through MetaMask.
-- On-chain issuance, transfer, and retirement records.
-- A link between Oracle verification results and contract permissions.
 
-These features must not be described as implemented until the contracts, tests, and integration are present in the repository and working.
+These features must not be described as integrated or deployed until the contracts, tests, and application integration are present and working.
 
 ## 9. Automated repository checks
 
