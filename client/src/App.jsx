@@ -2204,9 +2204,6 @@ function App() {
                     <p><strong>Credits:</strong> {request.credits} tCO₂e | <strong>Status:</strong> {request.status}</p>
                     {request.reason && <p><strong>Reason:</strong> {request.reason}</p>}
                     {request.reviewNote && <p><strong>Admin note:</strong> {request.reviewNote}</p>}
-                    {blockchainStatus?.enabled && request.status === "Approved" && request.blockchainStatus === "AWAITING_HOLDER_TRANSACTION" && (
-                      <button type="button" onClick={() => executeHolderRetirement(request)} disabled={actionId === "retire-chain-" + request.id}>Sign on-chain retirement</button>
-                    )}
                     {request.status === "Pending" && <div className="project-actions">
                       <button className="verify-btn" onClick={() => reviewRetirementRequest(request,"approve")}>{blockchainStatus?.enabled ? "Approve Request" : "Approve & Retire"}</button>
                       <button className="delete-btn" onClick={() => reviewRetirementRequest(request,"reject")}>Reject Request</button>
@@ -2230,6 +2227,9 @@ function App() {
                     <p><strong>Credits requested:</strong> {request.credits} tCO₂e</p>
                     <p><strong>Status:</strong> {request.status}</p>
                     {request.reviewNote && <p><strong>Admin note:</strong> {request.reviewNote}</p>}
+                    {blockchainStatus?.enabled && request.status === "Approved" && request.blockchainStatus === "AWAITING_HOLDER_TRANSACTION" && (
+                      <button type="button" onClick={() => executeHolderRetirement(request)} disabled={actionId === "retire-chain-" + request.id}>Sign on-chain retirement</button>
+                    )}
                   </div>
                 </div>
               ))}
