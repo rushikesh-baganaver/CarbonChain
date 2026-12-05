@@ -710,7 +710,7 @@ function App() {
           Carbon-credit management prototype with simulated issuance and trading
         </p>
         <div className="demo-user-control">
-          <span>Signed in as <strong>{currentUser.username}</strong> ({currentUser.role})</span>
+          <span>Signed in as <strong>{currentUser.username}</strong> ({currentUser.role.replaceAll("_", " ")})</span>
           <button type="button" onClick={handleLogout}>Log out</button>
         </div>
       </header>
@@ -1029,6 +1029,12 @@ function App() {
                     <p>
                       {project.description}
                     </p>
+                    {isStaff && (
+                      <p className="project-owner">
+                        <strong>Submitted by:</strong> {project.ownerUsername || "Unassigned"}
+                        {project.ownerEmail ? ` (${project.ownerEmail})` : ""}
+                      </p>
+                    )}
 
                     <div className="credit-info">
 
