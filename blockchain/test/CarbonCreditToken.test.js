@@ -98,12 +98,16 @@ describe("CarbonCreditToken", function () {
     await token.connect(alice).setApprovalForAll(marketOperator.address, true);
     await expect(token.connect(marketOperator).transferCreditsFrom(alice.address, bob.address, 1001, 4))
       .to.emit(token, "TransferSingle");
-    expect(await token.balanceOf(alice.address, 1001)).to.equal(21);
-    expect(await token.balanceOf(bob.address, 1001)).to.equal(4);
+    await expect(token.connect(marketOperator).safeTransferFrom(alice.address, bob.address, 1001, 1, "0x"))
+      .to.emit(token, "TransferSingle");
+    expect(await token.balanceOf(alice.address, 1001)).to.equal(20);
+    expect(await token.balanceOf(bob.address, 1001)).to.equal(5);
     await token.connect(master).setOperationalRole(marketOperator.address, await token.MARKET_OPERATOR_ROLE(), false);
     await expect(token.connect(marketOperator).transferCreditsFrom(alice.address, bob.address, 1001, 1))
       .to.be.revertedWithCustomError(token, "AccessControlUnauthorizedAccount");
     await expect(token.connect(marketOperator).safeTransferFrom(alice.address, bob.address, 1001, 1, "0x"))
+      .to.be.revertedWithCustomError(token, "AccessControlUnauthorizedAccount");
+    await expect(token.connect(marketOperator).safeBatchTransferFrom(alice.address, bob.address, [1001], [1], "0x"))
       .to.be.revertedWithCustomError(token, "AccessControlUnauthorizedAccount");
     await expect(token.connect(alice).safeTransferFrom(alice.address, bob.address, 1001, 1, "0x"))
       .not.to.be.reverted;
