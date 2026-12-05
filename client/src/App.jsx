@@ -708,12 +708,46 @@ function App() {
     finally { setActionId(null); }
   };
 
+  const submitProjectLifecycleTransaction = async (project, kind, amount = null) => {
+    if (!window.ethereum) return alert("MetaMask was not detected. Install or unlock MetaMask first.");
+    const label = kind === "verification" ? "record human verification on-chain" : "issue ERC-1155 carbon credits on-chain";
+    if (!window.confirm("Prepare to " + label + "? MetaMask will show the transaction for review. Gas fees apply.")) return;
+    const prefix = kind === "verification" ? "blockchain-verification" : "blockchain-issuance";
+    try {
+      setActionId("chain-" + kind + "-" + project.id);
+      const accounts = await window.ethereum.request({ method:"eth_requestAccounts" });
+      const from = accounts?.[0];
+      if (!from) throw new Error("Connect the wallet linked to your CarbonChain account.");
+      const preparedResponse = await apiFetch(`${API_URL}/projects/${project.id}/${prefix}/prepare`, {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(kind === "issuance" ? {amount} : {})
+      });
+      const prepared = await preparedResponse.json().catch(() => ({}));
+      if (!preparedResponse.ok) throw new Error(prepared.message || "Could not prepare blockchain transaction.");
+      const tx = prepared.transaction;
+      const chainHex = await window.ethereum.request({ method:"eth_chainId" });
+      if (from.toLowerCase() !== tx.from.toLowerCase()) throw new Error("MetaMask account does not match your linked CarbonChain wallet.");
+      if (Number.parseInt(chainHex,16) !== Number(tx.chainId)) throw new Error("Switch MetaMask to the configured CarbonChain network.");
+      const transactionHash = await window.ethereum.request({ method:"eth_sendTransaction", params:[{from,to:tx.contractAddress,data:tx.data}] });
+      const submittedResponse = await apiFetch(`${API_URL}/projects/${project.id}/${prefix}/submitted`, {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({transactionHash})
+      });
+      const submitted = await submittedResponse.json().catch(() => ({}));
+      if (!submittedResponse.ok) throw new Error("Transaction was sent (" + transactionHash + ") but CarbonChain could not verify its submission: " + (submitted.message || "unknown error") + ". Keep the hash for support.");
+      await refreshData();
+      alert((kind === "verification" ? "Verification" : "Credit issuance") + " transaction submitted.\nTransaction: " + transactionHash + "\nApplication status changes only after the Master Admin reconciliation validates the confirmed contract event.");
+    } catch (error) {
+      alert(error?.code === 4001 ? "You rejected the MetaMask transaction." : error.message);
+    } finally { setActionId(null); }
+  };
+
+  const verifyProjectOnChain = async (project) => submitProjectLifecycleTransaction(project,"verification");
+
   const issueProjectCredits = async (project) => {
-    const input = window.prompt("Enter approved credits to issue. Estimated reduction: " + project.carbonReduction + " tCO₂e", String(project.carbonReduction));
+    const input = window.prompt("Enter whole-number ERC-1155 credits to issue. Estimated reduction: " + project.carbonReduction + " tCO₂e", String(Math.floor(Number(project.carbonReduction))));
     if (input === null) return;
     const credits = Number(input);
-    if (!Number.isFinite(credits) || credits <= 0) return alert("Enter a valid positive credit quantity.");
-    await performAction(project.id, "issue", credits + " carbon credits issued.", { credits });
+    if (!Number.isSafeInteger(credits) || credits <= 0) return alert("Enter a valid whole-number credit quantity. Fractional ERC-1155 units are not supported by the current contract.");
+    await submitProjectLifecycleTransaction(project,"issuance",String(credits));
   };
 
   const tokenizeProject = async (project) => {
@@ -1645,18 +1679,12 @@ function App() {
                           {project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && (["reviewer", "admin", "master_admin"].includes(currentUser.role)) && (
                             <button
                               className="verify-btn"
-                              disabled={actionId === `verify-${project.id}`}
-                              onClick={() =>
-                                performAction(
-                                  project.id,
-                                  "verify",
-                                  "Human review marked complete. Project is now eligible for simulated credit issuance."
-                                )
-                              }
+                              disabled={actionId === `chain-verification-${project.id}`}
+                              onClick={() => verifyProjectOnChain(project)}
                             >
                               {actionId === `verify-${project.id}`
-                                ? "Approving..."
-                                : "Approve after Human Review"}
+                                ? "Waiting for MetaMask..."
+                                : "Record Verification On-Chain"}
                             </button>
                           )}
                         </>
