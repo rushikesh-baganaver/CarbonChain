@@ -40,6 +40,7 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
     error InvalidOperationalRole();
     error MasterAdminIsImmutable();
     error UnknownProjectToken();
+    error ProjectTokenAlreadyIssued();
     error InvalidAmount();
     error EmptyRetirementReference();
     error RetirementReferenceAlreadyUsed();
@@ -103,6 +104,7 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
     {
         if (recipient == address(0)) revert InvalidAccount();
         if (amount == 0) revert InvalidAmount();
+        if (knownProjectToken[tokenId]) revert ProjectTokenAlreadyIssued();
 
         knownProjectToken[tokenId] = true;
         _mint(recipient, tokenId, amount, "");
