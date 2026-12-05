@@ -35,7 +35,7 @@ Revocation is effective immediately for subsequent transactions. It cannot rever
 
 - Transfers are actual ERC-1155 transfers. This contract does not yet implement paid marketplace escrow or settlement.
 - Retirement is an on-chain burn. A wallet can retire its own credits. A delegated retirement operator needs explicit ERC-1155 operator approval from the holder.
-- The Express/SQLite backend has a read-only RPC adapter, wallet verification, transaction-intent routes and event-based reconciliation. The React UI can connect an injected EVM wallet, delegate roles and submit pending operations.
+- The Express/SQLite backend has a read-only RPC adapter, wallet verification, transaction-intent routes and event-based reconciliation for CarbonChain-initiated operations. The React UI can connect an injected EVM wallet, delegate roles and submit pending operations. Direct transfers or self-burns performed outside CarbonChain are not yet automatically indexed into SQLite.
 - No contract has been deployed. No RPC, private key, wallet, or chain is configured.
 - The contract does not certify environmental impact or establish that credits meet an external carbon standard.
 - ERC-1155 token IDs must be mapped to CarbonChain project records by the backend integration. The current prototype uses whole credit units.
