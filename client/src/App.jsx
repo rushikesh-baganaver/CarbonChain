@@ -464,12 +464,7 @@ function App() {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || "Could not prepare role change.");
-      const txHash = await submitBlockchainTransaction(data.transaction);
-      const confirmResponse = await apiFetch(API_URL + "/blockchain/operations/" + data.transaction.operationId + "/confirm", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
-      });
-      const confirmed = await confirmResponse.json().catch(() => ({}));
-      if (!confirmResponse.ok) throw new Error(confirmed.message || "Role transaction sent but not reconciled. Hash: " + txHash);
+      const { txHash, result: confirmed } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
       await fetchBlockchain();
       alert((enabled ? "Permission delegated." : "Permission revoked.") + " " + txHash);
     } catch (error) { alert(error.message); }
@@ -485,12 +480,7 @@ function App() {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || "Could not prepare contract control.");
-      const txHash = await submitBlockchainTransaction(data.transaction);
-      const confirmResponse = await apiFetch(API_URL + "/blockchain/operations/" + data.transaction.operationId + "/confirm", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
-      });
-      const confirmed = await confirmResponse.json().catch(() => ({}));
-      if (!confirmResponse.ok) throw new Error(confirmed.message || "Control transaction sent but not reconciled. Hash: " + txHash);
+      const { txHash, result: confirmed } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
       await fetchBlockchain(); alert(confirmed.message);
     } catch (error) { alert(error.message); }
     finally { setBlockchainBusy(false); }
@@ -640,12 +630,7 @@ function App() {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || "Could not prepare operator approval.");
-      const txHash = await submitBlockchainTransaction(data.transaction);
-      const confirm = await apiFetch(API_URL + "/blockchain/operations/" + data.transaction.operationId + "/confirm", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
-      });
-      const result = await confirm.json().catch(() => ({}));
-      if (!confirm.ok) throw new Error(result.message || "Approval sent but not reconciled. " + txHash);
+      const { result } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
       setApprovalOperatorAddress(""); await fetchBlockchain(); alert("Operator approval confirmed.");
     } catch (error) { alert(error.message); }
     finally { setBlockchainBusy(false); }
@@ -881,12 +866,7 @@ function App() {
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.message || "Could not prepare blockchain issuance.");
-        const txHash = await submitBlockchainTransaction(data.transaction);
-        const confirmResponse = await apiFetch(API_URL + "/blockchain/operations/" + data.transaction.operationId + "/confirm", {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
-        });
-        const confirmed = await confirmResponse.json().catch(() => ({}));
-        if (!confirmResponse.ok) throw new Error(confirmed.message || "Issuance was sent but not reconciled. Transaction: " + txHash);
+        const { txHash } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
         await Promise.all([refreshData(), fetchBlockchain()]);
         alert("On-chain issuance confirmed. " + txHash);
       } catch (error) { alert(error.message); }
@@ -1070,12 +1050,7 @@ function App() {
       const response = await apiFetch(API_URL + "/blockchain/retirement-intents/" + request.id);
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || "Could not prepare retirement.");
-      const txHash = await submitBlockchainTransaction(data.transaction);
-      const confirm = await apiFetch(API_URL + "/blockchain/operations/" + data.transaction.operationId + "/confirm", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
-      });
-      const result = await confirm.json().catch(() => ({}));
-      if (!confirm.ok) throw new Error(result.message || "Burn sent but not reconciled. Hash: " + txHash);
+      const { txHash } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
       await Promise.all([refreshData(), fetchBlockchain()]);
       alert("Retirement confirmed on-chain. " + txHash);
     } catch (error) { alert(error.message); }
