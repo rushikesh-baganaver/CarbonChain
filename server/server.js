@@ -76,6 +76,7 @@ addColumnIfMissing("projects", "oracleAssessedAt", "TEXT");
 addColumnIfMissing("projects", "blockchainProjectRef", "TEXT");
 addColumnIfMissing("projects", "blockchainRegistrationStatus", "TEXT");
 addColumnIfMissing("projects", "blockchainRegistrationTx", "TEXT");
+addColumnIfMissing("projects", "blockchainTokenId", "TEXT");
 
 db.prepare(`
   CREATE TABLE IF NOT EXISTS oracle_assessments (
@@ -783,11 +784,36 @@ app.post("/api/projects/:id/blockchain-registration/submitted", requireAuth, asy
     const verified = await verifyProjectRegistrationTransaction(db, { actorId:req.user.id, projectId, transactionHash:req.body.transactionHash });
     const intent = createTransactionIntent(db, verified);
     const transaction = intent.transaction.status === "PENDING" ? transitionTransaction(db,intent.transaction.id,"SUBMITTED",{transactionHash:verified.transactionHash}) : intent.transaction;
-    db.prepare("UPDATE blockchain_project_registration_intents SET status=? WHERE projectId=? AND actorId=? AND status=?").run("SUBMITTED",projectId,req.user.id,"PREPARED");
+    db.prepare("UPDATE blockchain_project_registration_intents SET status=? WHERE id=? AND status=?").run("SUBMITTED",verified.intentId,"PREPARED");
     db.prepare("UPDATE projects SET blockchainProjectRef=?,blockchainRegistrationStatus=?,blockchainRegistrationTx=? WHERE id=?").run(verified.projectRef,"SUBMITTED",verified.transactionHash,projectId);
     db.prepare("INSERT INTO blockchain_governance_audit (actorId,targetUserId,action,detailsJson) VALUES (?,?,?,?)").run(req.user.id,req.user.id,"PROJECT_REGISTRATION_TRANSACTION_SUBMITTED",JSON.stringify({projectId,projectRef:verified.projectRef,transactionHash:verified.transactionHash,transactionId:transaction.id}));
     return res.status(201).json({ message:"Project registration transaction verified and recorded. Wait for blockchain confirmations.", transaction, project:db.prepare("SELECT * FROM projects WHERE id=?").get(projectId) });
   } catch (error) { return res.status(400).json({ message:error.message }); }
+});
+
+app.get("/api/projects/:id/blockchain-registration/status", requireAuth, async (req, res) => {
+  try {
+    const projectId = Number(req.params.id);
+    if (!Number.isSafeInteger(projectId) || projectId <= 0) return res.status(400).json({ message: "Invalid project ID." });
+    const project = db.prepare("SELECT * FROM projects WHERE id=?").get(projectId);
+    if (!project || (project.ownerId !== req.user.id && !["reviewer","admin","master_admin"].includes(req.user.role))) return res.status(404).json({ message:"Project not found." });
+    if (!project.blockchainProjectRef) return res.json({ status:"NOT_REGISTERED", project });
+    const rpcUrl = String(process.env.BLOCKCHAIN_RPC_URL || "").trim();
+    const contractAddress = String(process.env.BLOCKCHAIN_CONTRACT_ADDRESS || "").trim();
+    const chainId = Number(process.env.BLOCKCHAIN_CHAIN_ID);
+    if (!rpcUrl || !/^0x[a-fA-F0-9]{40}$/.test(contractAddress) || !Number.isSafeInteger(chainId)) return res.status(503).json({ message:"Blockchain RPC configuration is incomplete." });
+    const chain = Number(BigInt(await require("./blockchain-project-registration").rpcRequest(rpcUrl,"eth_chainId")));
+    if (chain !== chainId) return res.status(503).json({ message:"Configured blockchain network does not match." });
+    const selector = await require("./blockchain-project-registration").rpcRequest(rpcUrl,"web3_sha3",["0x"+Buffer.from("getProject(bytes32)").toString("hex")]);
+    const callData = String(selector).slice(0,10) + project.blockchainProjectRef.slice(2);
+    const result = await require("./blockchain-project-registration").rpcRequest(rpcUrl,"eth_call",[{to:contractAddress,data:callData},"latest"]);
+    if (!/^0x[0-9a-fA-F]{128,}$/.test(result)) return res.status(502).json({ message:"Contract returned an invalid project record." });
+    const tokenId = BigInt("0x"+result.slice(2,66));
+    const registered = BigInt("0x"+result.slice(66,130)) === 1n;
+    if (!registered) return res.json({ status:"SUBMITTED_NOT_CONFIRMED", project });
+    db.prepare("UPDATE projects SET blockchainRegistrationStatus=?,blockchainTokenId=? WHERE id=?").run("CONFIRMED",tokenId.toString(),projectId);
+    return res.json({ status:"CONFIRMED", tokenId:tokenId.toString(), project:db.prepare("SELECT * FROM projects WHERE id=?").get(projectId) });
+  } catch (error) { return res.status(503).json({ message:error.message || "Unable to read blockchain registration status." }); }
 });
 
 app.post("/api/projects", requireAuth, (req, res) => {
