@@ -77,6 +77,7 @@ contract CarbonCreditToken is ERC1155, AccessControl, Pausable {
     function registerProject(bytes32 projectRef, string calldata metadataURI)
         external
         onlyRole(PROJECT_REGISTRAR_ROLE)
+        whenNotPaused
         returns (uint256 tokenId)
     {
         if (projectRef == bytes32(0)) revert InvalidProjectReference();
@@ -100,6 +101,7 @@ contract CarbonCreditToken is ERC1155, AccessControl, Pausable {
     function recordProjectVerification(bytes32 projectRef, bytes32 verificationHash)
         external
         onlyRole(VERIFIER_ROLE)
+        whenNotPaused
     {
         Project storage project = _requireProject(projectRef);
         if (!project.active) revert ProjectInactive();
@@ -126,7 +128,7 @@ contract CarbonCreditToken is ERC1155, AccessControl, Pausable {
         address recipient,
         uint256 amount,
         bytes32 issuanceRef
-    ) external onlyRole(ISSUER_ROLE) {
+    ) external onlyRole(ISSUER_ROLE) whenNotPaused {
         Project storage project = _requireProject(projectRef);
         if (!project.active) revert ProjectInactive();
         if (!project.verified) revert ProjectNotVerified();
@@ -140,7 +142,7 @@ contract CarbonCreditToken is ERC1155, AccessControl, Pausable {
         emit CreditsIssued(projectRef, project.tokenId, recipient, amount, issuanceRef);
     }
 
-    function retireCredits(uint256 tokenId, uint256 amount, bytes32 retirementRef) external {
+    function retireCredits(uint256 tokenId, uint256 amount, bytes32 retirementRef) external whenNotPaused {
         bytes32 projectRef = projectRefByTokenId[tokenId];
         if (projectRef == bytes32(0)) revert ProjectNotRegistered();
         if (amount == 0) revert InvalidAmount();
