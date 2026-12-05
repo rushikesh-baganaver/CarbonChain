@@ -841,10 +841,14 @@ app.post("/api/projects/:id/blockchain-verification/submitted", requireAuth, asy
     const projectId=Number(req.params.id);
     if(!Number.isSafeInteger(projectId)||projectId<=0) return res.status(400).json({message:"Invalid project ID."});
     const verified=await verifyLifecycleTransaction(db,{actorId:req.user.id,projectId,transactionHash:req.body.transactionHash,operation:"PROJECT_VERIFICATION"});
-    const intent=createTransactionIntent(db,{...verified,projectId,operation:verified.operation});
-    const transaction=intent.transaction.status==="PENDING"?transitionTransaction(db,intent.transaction.id,"SUBMITTED",{transactionHash:verified.transactionHash}):intent.transaction;
-    db.prepare("UPDATE blockchain_project_lifecycle_intents SET status='SUBMITTED' WHERE id=? AND status='PREPARED'").run(verified.intentId);
-    db.prepare("UPDATE projects SET blockchainVerificationStatus='SUBMITTED',blockchainVerificationHash=? WHERE id=?").run(db.prepare("SELECT referenceHash FROM blockchain_project_lifecycle_intents WHERE id=?").get(verified.intentId).referenceHash,projectId);
+    const transaction=db.transaction(() => {
+      const intent=createTransactionIntent(db,{...verified,projectId,operation:verified.operation});
+      const row=intent.transaction.status==="PENDING"?transitionTransaction(db,intent.transaction.id,"SUBMITTED",{transactionHash:verified.transactionHash}):intent.transaction;
+      db.prepare("UPDATE blockchain_project_lifecycle_intents SET status='SUBMITTED' WHERE id=? AND status='PREPARED'").run(verified.intentId);
+      const prepared=db.prepare("SELECT referenceHash FROM blockchain_project_lifecycle_intents WHERE id=?").get(verified.intentId);
+      db.prepare("UPDATE projects SET blockchainVerificationStatus='SUBMITTED',blockchainVerificationHash=? WHERE id=?").run(prepared.referenceHash,projectId);
+      return row;
+    })();
     return res.status(201).json({message:"Verification transaction submitted and recorded. Project status will change only after a valid confirmed contract event.",transaction});
   } catch(error) { return res.status(400).json({message:error.message}); }
 });
@@ -863,12 +867,15 @@ app.post("/api/projects/:id/blockchain-issuance/submitted", requireAuth, async (
     const projectId=Number(req.params.id);
     if(!Number.isSafeInteger(projectId)||projectId<=0) return res.status(400).json({message:"Invalid project ID."});
     const verified=await verifyLifecycleTransaction(db,{actorId:req.user.id,projectId,transactionHash:req.body.transactionHash,operation:"CREDIT_ISSUANCE"});
-    const intent=createTransactionIntent(db,{...verified,projectId,operation:verified.operation});
-    const transaction=intent.transaction.status==="PENDING"?transitionTransaction(db,intent.transaction.id,"SUBMITTED",{transactionHash:verified.transactionHash}):intent.transaction;
-    db.prepare("UPDATE blockchain_project_lifecycle_intents SET status='SUBMITTED' WHERE id=? AND status='PREPARED'").run(verified.intentId);
-    const prepared=db.prepare("SELECT referenceHash,recipient,amount FROM blockchain_project_lifecycle_intents WHERE id=?").get(verified.intentId);
-    db.prepare("UPDATE projects SET blockchainIssuanceStatus='SUBMITTED',blockchainIssuanceRef=?,blockchainIssuanceRecipient=?,blockchainIssuanceAmount=? WHERE id=?")
-      .run(prepared.referenceHash,prepared.recipient,prepared.amount,projectId);
+    const transaction=db.transaction(() => {
+      const intent=createTransactionIntent(db,{...verified,projectId,operation:verified.operation});
+      const row=intent.transaction.status==="PENDING"?transitionTransaction(db,intent.transaction.id,"SUBMITTED",{transactionHash:verified.transactionHash}):intent.transaction;
+      db.prepare("UPDATE blockchain_project_lifecycle_intents SET status='SUBMITTED' WHERE id=? AND status='PREPARED'").run(verified.intentId);
+      const prepared=db.prepare("SELECT referenceHash,recipient,amount FROM blockchain_project_lifecycle_intents WHERE id=?").get(verified.intentId);
+      db.prepare("UPDATE projects SET blockchainIssuanceStatus='SUBMITTED',blockchainIssuanceRef=?,blockchainIssuanceRecipient=?,blockchainIssuanceAmount=? WHERE id=?")
+        .run(prepared.referenceHash,prepared.recipient,prepared.amount,projectId);
+      return row;
+    })();
     return res.status(201).json({message:"Issuance transaction submitted and recorded. Credits enter the application ledger only after a valid confirmed CreditsIssued event.",transaction});
   } catch(error) { return res.status(400).json({message:error.message}); }
 });
