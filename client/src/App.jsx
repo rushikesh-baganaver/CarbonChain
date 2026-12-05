@@ -31,6 +31,7 @@ function App() {
 
   const [trades, setTrades] = useState([]);
   const [retirements, setRetirements] = useState([]);
+  const [retirementRequests, setRetirementRequests] = useState([]);
   const [currentUser, setCurrentUser] = useState(null);
   const [authMode, setAuthMode] = useState("login");
   const [authData, setAuthData] = useState({ username: "", email: "", password: "" });
@@ -183,6 +184,15 @@ function App() {
     }
   };
 
+  const fetchRetirementRequests = async () => {
+    try {
+      const response = await apiFetch(`${API_URL}/retirement-requests`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Failed to load retirement requests.");
+      setRetirementRequests(Array.isArray(data.requests) ? data.requests : []);
+    } catch (error) { console.error(error); }
+  };
+
   // =====================================================
   // REFRESH EVERYTHING
   // =====================================================
@@ -195,6 +205,7 @@ function App() {
       fetchPortfolio(),
       fetchTrades(),
       fetchRetirements(),
+      fetchRetirementRequests(),
     ]);
 
     setLoading(false);
@@ -390,7 +401,8 @@ function App() {
   const performAction = async (
     id,
     action,
-    successMessage
+    successMessage,
+    body = null
   ) => {
     try {
       setActionId(`${action}-${id}`);
@@ -399,6 +411,7 @@ function App() {
         `${API_URL}/projects/${id}/${action}`,
         {
           method: "PUT",
+          ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
         }
       );
 
@@ -858,7 +871,7 @@ function App() {
               REGISTRATION FORM
           ================================================= */}
 
-          {!isStaff && showForm && (
+          {showForm && (
 
             <form
               className="project-form"
@@ -1103,7 +1116,7 @@ function App() {
 
                       {project.status === "Pending Verification" && (
                         <>
-                          {project.ownerId === currentUser.id && <button className="edit-btn" onClick={() => handleEditProject(project)}>Edit Project</button>}
+                          {(project.ownerId === currentUser.id || isStaff) && <button className="edit-btn" onClick={() => handleEditProject(project)}>Edit Project</button>}
                           {(project.ownerId === currentUser.id || isStaff) && <button
                             className="screen-btn"
                             disabled={actionId === `assess-${project.id}`}
@@ -1160,7 +1173,7 @@ function App() {
 
                       )}
 
-                      {project.ownerId === currentUser.id && project.status === "Issued" && (
+                      {isStaff && project.status === "Issued" && (
 
                         <button
                           className="tokenize-btn"
