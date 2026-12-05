@@ -611,17 +611,17 @@ function App() {
     finally { setBlockchainBusy(false); }
   };
 
-  const approveBlockchainOperator = async () => {
+  const approveBlockchainOperator = async (approved = true) => {
     try {
       setBlockchainBusy(true);
       const response = await apiFetch(API_URL + "/blockchain/approval-intents", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ operatorAddress: approvalOperatorAddress, approved: true }),
+        body: JSON.stringify({ operatorAddress: approvalOperatorAddress, approved }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || "Could not prepare operator approval.");
       const { result } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
-      setApprovalOperatorAddress(""); await fetchBlockchain(); alert("Operator approval confirmed.");
+      setApprovalOperatorAddress(""); await fetchBlockchain(); alert(approved ? "Operator approval confirmed." : "Operator approval revoked.");
     } catch (error) { alert(error.message); }
     finally { setBlockchainBusy(false); }
   };
@@ -1251,7 +1251,10 @@ function App() {
               <h3>Approve a delegated operator</h3>
               <p>Only approve an operator wallet you trust. This is separate from Master Admin role delegation and can be revoked by the holder.</p>
               <input value={approvalOperatorAddress} onChange={event=>setApprovalOperatorAddress(event.target.value)} placeholder="Operator wallet address" />
-              <button type="button" onClick={approveBlockchainOperator} disabled={blockchainBusy || !approvalOperatorAddress.trim()}>Approve operator in wallet</button>
+              <div className="action-row">
+                <button type="button" onClick={()=>approveBlockchainOperator(true)} disabled={blockchainBusy || !approvalOperatorAddress.trim()}>Approve operator in wallet</button>
+                <button type="button" className="secondary" onClick={()=>approveBlockchainOperator(false)} disabled={blockchainBusy || !approvalOperatorAddress.trim()}>Revoke operator approval</button>
+              </div>
             </div>}
             <hr />
             <div className="section-header"><h3>Transactions awaiting your wallet</h3><button type="button" onClick={fetchBlockchain} disabled={blockchainBusy}>Refresh operations</button></div>
