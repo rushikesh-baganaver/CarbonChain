@@ -33,9 +33,11 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 - Python evidence-screening action with visible assessment status.
 - Manual approval step after a passing completeness screen.
 - Project status and lifecycle actions.
-- Dashboard statistics.
-- Carbon-credit marketplace.
-- User-specific project lists, buyer portfolios, and purchase history.
+- Role-specific dashboards for normal users, administrators, and the master administrator.
+- Personal dashboard statistics for users and platform-wide statistics for staff.
+- Carbon-credit marketplace and personal buyer portfolio for normal users.
+- Staff project-review queue with submitter details, platform portfolio overview, and platform-wide trade and retirement ledgers.
+- Master-administrator-only registered-account management and admin promotion/demotion.
 - Buyer-owned credit retirement action.
 - Retirement history view with permanent reference IDs and dates.
 
@@ -47,8 +49,9 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 - Stored Oracle assessment history and latest assessment status on each project.
 - Marketplace listing and simulated purchase transactions.
 - Password hashes created with Node.js scrypt and expiring, hashed session tokens.
-- Role checks for reviewer/admin-only approval and issuance.
-- User-scoped project, portfolio, trade-history, and retirement-history access.
+- Role checks for reviewer/admin-only evidence screening, approval, and issuance.
+- User-scoped project, portfolio, trade-history, and retirement-history access for normal users.
+- Platform-wide project, statistics, portfolio, trade-history, and retirement-ledger views for staff; registered-account management remains master-administrator-only.
 - Buyer-owned credit retirement.
 - Retirement ledger with unique retirement references.
 - Project deletion checks that reject deletion when transaction, portfolio, retirement, or evidence-screening history exists.
@@ -56,7 +59,7 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 
 ### Important limitations
 - The browser stores the bearer session token in local storage. For production, move to secure HttpOnly cookies, add CSRF protections, rate limiting, email verification, password reset, monitoring, and a security review.
-- The first registered account is assigned the protected `master_admin` role. Every later public registration receives the `user` role. Only the master administrator can promote users to `admin` or demote admins back to `user`.
+- The first registered account is assigned the protected `master_admin` role. Every later public registration receives the `user` role. Only the master administrator can promote users to `admin` or demote admins back to `user`. Normal users receive personal dashboards; admins receive platform-wide project-review and transaction dashboards; the master administrator also receives account and role management.
 - Legacy projects without an owner and the original demo buyer's portfolio, trade, and retirement records are assigned to the first registered account created after this migration.
 - Purchases and retirements update the local SQLite database. They are not blockchain transactions.
 - The Python service screens submission completeness and passes suitable submissions to a human reviewer. The human approval action is still manual. No automated measurement or independent verification of environmental impact is implemented.
@@ -193,8 +196,7 @@ Keep both terminals running while using the application.
 | POST | `/api/auth/logout` | Revoke the current session |
 | GET | `/api/admin/users` | List registered accounts (master administrator only) |
 | PATCH | `/api/admin/users/:id/role` | Promote a user to admin or demote an admin to user (master administrator only) |
-| GET | `/api/admin/users` | List registered accounts (master administrator only) |
-| PATCH | `/api/admin/users/:id/role` | Promote a user to admin or demote an admin to user (master administrator only) |
+| GET | `/api/admin/portfolio` | View platform-wide credit holdings (admin/master administrator only) |
 | GET | `/api/projects` | List projects owned by the signed-in user (reviewers/admins can view all) |
 | POST | `/api/projects` | Register a project for the signed-in user |
 | PUT | `/api/projects/:id` | Edit an owned project while it is pending; clears the latest screening status but preserves assessment history |
