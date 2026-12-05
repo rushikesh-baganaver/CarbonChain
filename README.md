@@ -287,7 +287,7 @@ The feature branch now contains an initial integrated blockchain workflow:
 - Operational roles for Admin, Reviewer, Issuer, Market Operator and Retirement Operator. On-chain role delegation is separate from application account roles.
 - Wallet ownership verification using short-lived signed challenges. The server never receives or stores wallet private keys.
 - Master Admin role-change transaction intents and a UI to grant/revoke roles from the root wallet.
-- Issuance intents that mint to the verified project-owner wallet. SQLite token balances are created only after the expected `CreditsIssued` event is confirmed.
+- The Master Admin sets the exact verified issuance cap for each project on-chain. A delegated issuer can mint only that exact quantity, once, to the verified project-owner wallet. SQLite token balances are created only after the expected `CreditsIssued` event is confirmed.
 - ERC-1155 marketplace transfer intents. Seller wallet signatures are supported; delegated operators require both Master Admin role delegation and the holder's explicit ERC-1155 approval.
 - Retirement approval followed by a holder-signed burn, or a delegated burn requiring holder approval. Portfolio and retirement records are changed only after the expected `CreditsRetired` event is confirmed.
 - Transaction hashes, chain IDs, block numbers and event log indexes are persisted for reconciliation.
