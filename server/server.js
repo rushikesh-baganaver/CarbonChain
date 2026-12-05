@@ -61,7 +61,7 @@ db.prepare(`
 
 db.prepare("CREATE INDEX IF NOT EXISTS idx_oracle_assessments_project ON oracle_assessments(projectId)").run();
 
-// Users are demo accounts only. This is not authentication.
+// User accounts. The legacy Demo Buyer row is retained for local data migration.
 db.prepare(`
   CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -733,7 +733,7 @@ app.delete("/api/projects/:id", requireAuth, (req, res) => {
 });
 
 // NOTE: The unsafe project-wide retirement endpoint has deliberately been removed.
-// Use POST /api/portfolio/retire to retire only the authenticated-in-demo buyer's holdings.
+// Use POST /api/portfolio/retire to retire only the signed-in buyer's holdings.
 
 // ======================================================
 // START SERVER
