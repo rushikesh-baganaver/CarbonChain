@@ -110,4 +110,32 @@ describe("CarbonCreditToken", function () {
     await expect(token.connect(issuer).issueCredits(projectRef, seller.address, 1, issuanceRef))
       .to.be.revertedWithCustomError(token, "ProjectInactive");
   });
+  it("prevents accounts without the registrar role from registering projects", async function () {
+    const { token, seller } = await deployFixture();
+    await expect(token.connect(seller).registerProject(projectRef, metadataURI)).to.be.reverted;
+  });
+
+  it("prevents a holder from retiring more credits than they own", async function () {
+    const { token, registrar, verifier, issuer, seller } = await deployFixture();
+    await token.connect(registrar).registerProject(projectRef, metadataURI);
+    await token.connect(verifier).recordProjectVerification(projectRef, verificationHash);
+    await token.connect(issuer).issueCredits(projectRef, seller.address, 20, issuanceRef);
+
+    await expect(token.connect(seller).retireCredits(1, 21, retirementRef)).to.be.reverted;
+    expect(await token.balanceOf(seller.address, 1)).to.equal(20);
+  });
+
+  it("allows holders to retire credits even after a project is deactivated", async function () {
+    const { token, registrar, verifier, issuer, seller } = await deployFixture();
+    await token.connect(registrar).registerProject(projectRef, metadataURI);
+    await token.connect(verifier).recordProjectVerification(projectRef, verificationHash);
+    await token.connect(issuer).issueCredits(projectRef, seller.address, 20, issuanceRef);
+    await token.connect(verifier).setProjectActive(projectRef, false);
+
+    await expect(token.connect(seller).retireCredits(1, 5, retirementRef))
+      .to.emit(token, "CreditsRetired")
+      .withArgs(projectRef, 1, seller.address, 5, retirementRef);
+    expect(await token.balanceOf(seller.address, 1)).to.equal(15);
+  });
+
 });
