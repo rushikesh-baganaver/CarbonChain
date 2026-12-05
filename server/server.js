@@ -1004,39 +1004,12 @@ app.get("/api/projects/:id/assessments", requireAuth, (req, res) => {
   }
 });
 
-app.put("/api/projects/:id/verify", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => { return res.status(410).json({ message: "Project verification now requires the on-chain MetaMask workflow. Use the Prepare Blockchain Verification action." }); /* legacy DB-only transition disabled */
-  try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
-    const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
-    if (!project) return res.status(404).json({ message: "Project not found." });
-    if (project.status !== "Pending Verification") return res.status(400).json({ message: "Project is not awaiting verification." });
-    if (project.oracleAssessmentStatus !== "READY_FOR_HUMAN_REVIEW") {
-      return res.status(400).json({
-        message: "Run the Python evidence screening first. A project must be marked READY_FOR_HUMAN_REVIEW before a human reviewer can approve it."
-      });
-    }
-    db.prepare("UPDATE projects SET status = 'Verified' WHERE id = ?").run(id);
-    res.json(db.prepare("SELECT * FROM projects WHERE id = ?").get(id));
-  } catch (error) {
-    return errorResponse(res, error, "Failed to verify project.");
-  }
+app.put("/api/projects/:id/verify", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => {
+  return res.status(410).json({ message: "Project verification now requires the on-chain MetaMask workflow. Use the blockchain verification prepare and submitted endpoints." });
 });
 
-app.put("/api/projects/:id/issue", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => { return res.status(410).json({ message: "Credit issuance now requires the on-chain MetaMask workflow. Use the Prepare Blockchain Issuance action." }); /* legacy DB-only transition disabled */
-  try {
-    const id = Number(req.params.id);
-    const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
-    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
-    if (!project) return res.status(404).json({ message: "Project not found." });
-    if (project.status !== "Verified") return res.status(400).json({ message: "Only verified projects can issue carbon credits." });
-    const credits = validPositiveNumber(req.body.credits ?? project.carbonReduction);
-    if (!credits) return res.status(400).json({ message: "Enter a valid credit quantity greater than zero." });
-    db.prepare("UPDATE projects SET status = 'Issued', issuedCredits = ? WHERE id = ?").run(credits, id);
-    res.json(db.prepare("SELECT * FROM projects WHERE id = ?").get(id));
-  } catch (error) {
-    return errorResponse(res, error, "Failed to issue carbon credits.");
-  }
+app.put("/api/projects/:id/issue", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => {
+  return res.status(410).json({ message: "Credit issuance now requires the on-chain MetaMask workflow. Use the blockchain issuance prepare and submitted endpoints." });
 });
 
 app.put("/api/projects/:id/tokenize", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => {
