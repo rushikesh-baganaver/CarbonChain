@@ -1321,6 +1321,12 @@ app.delete("/api/projects/:id", requireAuth, (req, res) => {
       : getOwnedProject(id, req.user.id);
     if (!project) return res.status(404).json({ message: "Project not found." });
     if (project.status === "Cancelled") return res.status(409).json({ message: "This project has already been cancelled." });
+    const pendingChainAction = db.prepare("SELECT id FROM blockchain_project_lifecycle_intents WHERE projectId=? AND status='SUBMITTED' LIMIT 1").get(id)
+      || db.prepare("SELECT id FROM blockchain_transactions WHERE projectId=? AND operation IN ('PROJECT_REGISTRATION','PROJECT_VERIFICATION','CREDIT_ISSUANCE') AND status='SUBMITTED' LIMIT 1").get(id);
+    if (pendingChainAction) return res.status(409).json({ message: "This project has a blockchain transaction awaiting confirmation or reconciliation. Reconcile it before cancellation." });
+    if (project.blockchainVerificationStatus === "CONFIRMED" || project.blockchainIssuanceStatus === "CONFIRMED") {
+      return res.status(409).json({ message: "This project has confirmed on-chain verification or issued tokens. On-chain deactivation and token-holder reconciliation must be implemented before the project can be cancelled safely." });
+    }
 
     if (!isAdmin) {
       const history = db.prepare(`
