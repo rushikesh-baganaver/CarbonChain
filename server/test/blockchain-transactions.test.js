@@ -68,6 +68,14 @@ test("validates operation, idempotency key and payload hash", () => {
   db.close();
 });
 
+test("validates optional EVM addresses and whole-number credit amounts", () => {
+  const db = setup();
+  assert.throws(() => createTransactionIntent(db, intent({ fromAddress: "not-an-address" })), /valid EVM address/);
+  assert.throws(() => createTransactionIntent(db, intent({ amount: "1.5" })), /positive whole-number amount/);
+  assert.throws(() => createTransactionIntent(db, intent({ amount: "0" })), /positive whole-number amount/);
+  db.close();
+});
+
 test("requires a transaction hash when moving to submitted", () => {
   const db = setup();
   const { transaction } = createTransactionIntent(db, intent());
