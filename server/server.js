@@ -72,6 +72,16 @@ db.prepare(`
 
 db.prepare(`INSERT OR IGNORE INTO users (id, username) VALUES (1, 'Demo Buyer')`).run();
 
+// Authentication and project ownership migrations.
+addColumnIfMissing("users", "email", "TEXT");
+addColumnIfMissing("users", "passwordHash", "TEXT");
+addColumnIfMissing("users", "passwordSalt", "TEXT");
+addColumnIfMissing("users", "role", "TEXT NOT NULL DEFAULT \"user\"");
+addColumnIfMissing("projects", "ownerId", "INTEGER REFERENCES users(id)");
+db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email) WHERE email IS NOT NULL").run();
+db.prepare("CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(ownerId)").run();
+db.prepare("CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, userId INTEGER NOT NULL, tokenHash TEXT NOT NULL UNIQUE, expiresAt TEXT NOT NULL, createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE)").run();
+db.prepare("CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(tokenHash)").run();
 // Carbon credit tokens
 
 db.prepare(`
