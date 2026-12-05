@@ -1324,8 +1324,10 @@ app.delete("/api/projects/:id", requireAuth, (req, res) => {
     const pendingChainAction = db.prepare("SELECT id FROM blockchain_project_lifecycle_intents WHERE projectId=? AND status='SUBMITTED' LIMIT 1").get(id)
       || db.prepare("SELECT id FROM blockchain_transactions WHERE projectId=? AND operation IN ('PROJECT_REGISTRATION','PROJECT_VERIFICATION','CREDIT_ISSUANCE') AND status='SUBMITTED' LIMIT 1").get(id);
     if (pendingChainAction) return res.status(409).json({ message: "This project has a blockchain transaction awaiting confirmation or reconciliation. Reconcile it before cancellation." });
-    if (project.blockchainVerificationStatus === "CONFIRMED" || project.blockchainIssuanceStatus === "CONFIRMED") {
-      return res.status(409).json({ message: "This project has confirmed on-chain verification or issued tokens. On-chain deactivation and token-holder reconciliation must be implemented before the project can be cancelled safely." });
+    const hasConfirmedRegistration = project.blockchainRegistrationStatus === "CONFIRMED"
+      || Boolean(db.prepare("SELECT id FROM blockchain_transactions WHERE projectId=? AND operation='PROJECT_REGISTRATION' AND status='CONFIRMED' LIMIT 1").get(id));
+    if (hasConfirmedRegistration || project.blockchainVerificationStatus === "CONFIRMED" || project.blockchainIssuanceStatus === "CONFIRMED") {
+      return res.status(409).json({ message: "This project has a confirmed on-chain record or issued tokens. On-chain deactivation and token-holder reconciliation must be implemented before the project can be deleted or cancelled safely." });
     }
 
     if (!isAdmin) {
