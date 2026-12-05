@@ -62,9 +62,11 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       if(!c||c.usedAt||new Date(c.expiresAt)<=new Date())return res.status(400).json({message:"Challenge is invalid, expired or already used."});
       const recovered=chain.verifyWalletMessage(c.message,String(req.body.signature||""));
       if(recovered.toLowerCase()!==c.walletAddress.toLowerCase())return res.status(403).json({message:"Wallet signature does not match the requested address."});
+      const existingLink=db.prepare("SELECT userId FROM blockchain_wallets WHERE address=?").get(recovered);
+      if(existingLink&&Number(existingLink.userId)!==Number(req.user.id))return res.status(409).json({message:"This wallet is already linked to another CarbonChain account. Unlink it from that account first."});
       db.transaction(()=>{
         db.prepare("UPDATE blockchain_wallet_challenges SET usedAt=CURRENT_TIMESTAMP WHERE id=? AND usedAt IS NULL").run(c.id);
-        db.prepare("INSERT INTO blockchain_wallets (userId,address) VALUES (?,?) ON CONFLICT(address) DO UPDATE SET userId=excluded.userId,verifiedAt=CURRENT_TIMESTAMP").run(req.user.id,recovered);
+        db.prepare("INSERT INTO blockchain_wallets (userId,address) VALUES (?,?) ON CONFLICT(address) DO UPDATE SET verifiedAt=CURRENT_TIMESTAMP").run(req.user.id,recovered);
       })();
       res.json({message:"Wallet verified and linked.",wallet:{address:recovered}});
     }catch(e){res.status(400).json({message:e.message||"Wallet verification failed."});}
@@ -98,7 +100,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       if(!target)return res.status(404).json({message:"Target account not found."});
       const targetWallet=walletFor(targetId);if(!targetWallet)return res.status(409).json({message:"Target user must verify a wallet first."});
       const data=chain.encodeRoleUpdate(targetWallet.address,role,enabled);
-      const op=saveOp("ROLE_UPDATE",req.user.id,wallet.address,{targetId,targetAddress:targetWallet.address,role,enabled});
+      const op=saveOp("ROLE_UPDATE",req.user.id,wallet.address,{targetId,targetAddress:targetWallet.address,role,enabled,data});
       res.status(201).json({target,transaction:envelope(op,data)});
     }catch(e){res.status(400).json({message:e.message});}
   });
@@ -107,7 +109,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       const {wallet,ready}=await masterWallet(req.user.id),action=String(req.body.action||"");
       if(!["pause","unpause"].includes(action))return res.status(400).json({message:"Action must be pause or unpause."});
       const data=chain.iface.encodeFunctionData(action==="pause"?"pausePlatform":"unpausePlatform",[]);
-      const op=saveOp("PLATFORM_CONTROL",req.user.id,wallet.address,{action});
+      const op=saveOp("PLATFORM_CONTROL",req.user.id,wallet.address,{action,data});
       res.status(201).json({transaction:envelope(op,data),paused:ready.paused});
     }catch(e){res.status(400).json({message:e.message});}
   });
@@ -123,7 +125,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       if(!(await chain.hasRole("ISSUER_ROLE",issuer.address)))throw new Error("Master Admin has not delegated ISSUER_ROLE to this wallet.");
       const sellerId=project.ownerId||req.user.id,seller=walletFor(sellerId);if(!seller)throw new Error("Project owner must verify a wallet to receive credits.");
       const ready=await chain.assertReady(),tokenId="CC-"+id+"-"+Date.now(),data=chain.encodeIssuance(seller.address,id,credits);
-      const op=saveOp("ISSUANCE",req.user.id,issuer.address,{projectId:id,sellerId,recipient:seller.address,tokenId,onchainTokenId:String(id),credits,price},id,tokenId,credits);
+      const op=saveOp("ISSUANCE",req.user.id,issuer.address,{projectId:id,sellerId,recipient:seller.address,tokenId,onchainTokenId:String(id),credits,price,data},id,tokenId,credits);
       res.status(201).json({message:"Submit this transaction from the delegated issuer wallet. The database balance is created only after receipt verification.",tokenId,transaction:envelope(op,data)});
     }catch(e){res.status(400).json({message:e.message});}
   });
@@ -139,7 +141,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       const ready=await chain.assertReady(),onchainId=token.onchainTokenId||token.projectId;
       if(await ready.contract.balanceOf(seller.address,BigInt(onchainId))<BigInt(quantity))throw new Error("Seller's on-chain balance is insufficient.");
       const data=chain.encodeTransfer(seller.address,buyer.address,onchainId,quantity);
-      const op=saveOp("MARKET_TRANSFER",req.user.id,seller.address,{sellerId,buyerId:req.user.id,sellerAddress:seller.address,buyerAddress:buyer.address,price:token.pricePerCredit,onchainTokenId:String(onchainId)},token.projectId,tokenId,quantity);
+      const op=saveOp("MARKET_TRANSFER",req.user.id,seller.address,{sellerId,buyerId:req.user.id,sellerAddress:seller.address,buyerAddress:buyer.address,price:token.pricePerCredit,onchainTokenId:String(onchainId),data},token.projectId,tokenId,quantity);
       db.prepare("INSERT INTO notifications (userId,projectId,tokenId,type,title,message) VALUES (?,?,?,?,?,?)").run(sellerId,token.projectId,tokenId,"BLOCKCHAIN_TRANSFER_REQUEST","On-chain transfer requested","Transfer operation #"+op.id+" requires your wallet signature. Payment is not processed by this prototype.");
       res.status(201).json({transaction:envelope(op,data),message:"Seller must sign and submit this ERC-1155 transfer. INR payment is outside this prototype."});
     }catch(e){res.status(400).json({message:e.message});}
@@ -153,7 +155,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
     try{
       const holder=walletFor(req.user.id);if(!holder)throw new Error("Verify the holder wallet first.");
       const operatorAddress=chain.normalizeAddress(req.body.operatorAddress),approved=req.body.approved!==false;
-      const data=chain.encodeApproval(operatorAddress,approved),op=saveOp("APPROVAL",req.user.id,holder.address,{holderAddress:holder.address,operatorAddress,approved});
+      const data=chain.encodeApproval(operatorAddress,approved),op=saveOp("APPROVAL",req.user.id,holder.address,{holderAddress:holder.address,operatorAddress,approved,data});
       res.status(201).json({transaction:envelope(op,data),message:approved?"Submit this approval transaction from the holder wallet.":"Submit this revocation transaction from the holder wallet."});
     }catch(e){res.status(400).json({message:e.message});}
   });
@@ -171,7 +173,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       if(!(await ready.contract.isApprovedForAll(seller.address,operator.address)))throw new Error("The seller must approve this operator wallet with setApprovalForAll first.");
       const onchainId=token.onchainTokenId||token.projectId;
       const data=chain.encodeDelegatedTransfer(seller.address,buyer.address,onchainId,quantity);
-      const op=saveOp("MARKET_TRANSFER",req.user.id,operator.address,{sellerId:token.sellerId,buyerId:Number(req.body.buyerId),sellerAddress:seller.address,buyerAddress:buyer.address,price:token.pricePerCredit,onchainTokenId:String(onchainId),delegated:true},token.projectId,tokenId,quantity);
+      const op=saveOp("MARKET_TRANSFER",req.user.id,operator.address,{sellerId:token.sellerId,buyerId:Number(req.body.buyerId),sellerAddress:seller.address,buyerAddress:buyer.address,price:token.pricePerCredit,onchainTokenId:String(onchainId),delegated:true,data},token.projectId,tokenId,quantity);
       res.status(201).json({transaction:envelope(op,data),message:"Delegated transfer prepared. The seller's prior approval and Master Admin role delegation are both required. Payment remains off-chain."});
     }catch(e){res.status(400).json({message:e.message});}
   });
@@ -192,7 +194,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       const humanReference=request.retirementReference||("RET-CHAIN-"+request.id);
       const onchainId=token.onchainTokenId||token.projectId;
       const data=chain.encodeDelegatedRetirement(holder.address,onchainId,positiveInteger(request.credits,"Retirement quantity"),reference);
-      const op=saveOp("RETIREMENT",req.user.id,operator.address,{requestId:request.id,holderAddress:holder.address,onchainTokenId:String(onchainId),onchainReference:reference,humanReference,delegated:true},request.projectId,request.tokenId,request.credits);
+      const op=saveOp("RETIREMENT",req.user.id,operator.address,{requestId:request.id,holderAddress:holder.address,onchainTokenId:String(onchainId),onchainReference:reference,humanReference,delegated:true,data},request.projectId,request.tokenId,request.credits);
       db.prepare("UPDATE retirement_requests SET retirementReference=?,onchainReference=? WHERE id=?").run(humanReference,reference,request.id);
       res.status(201).json({transaction:envelope(op,data),message:"Delegated burn prepared. The holder's approval and Master Admin's role delegation are required."});
     }catch(e){res.status(400).json({message:e.message});}
@@ -212,10 +214,16 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       const reference=request.onchainReference||("0x"+crypto.randomBytes(32).toString("hex"));
       const humanReference=request.retirementReference||("RET-CHAIN-"+request.id);
       const data=chain.encodeRetirement(onchainId,quantity,reference);
-      const op=saveOp("RETIREMENT",req.user.id,holder.address,{requestId:request.id,holderAddress:holder.address,onchainTokenId:onchainId,onchainReference:reference,humanReference},request.projectId,request.tokenId,quantity);
+      const op=saveOp("RETIREMENT",req.user.id,holder.address,{requestId:request.id,holderAddress:holder.address,onchainTokenId:onchainId,onchainReference:reference,humanReference,data},request.projectId,request.tokenId,quantity);
       db.prepare("UPDATE retirement_requests SET retirementReference=?,onchainReference=? WHERE id=?").run(humanReference,reference,request.id);
       res.json({transaction:envelope(op,data),retirementReference:humanReference,message:"Submit this burn transaction from the holder wallet. Portfolio balances change only after receipt verification."});
     }catch(e){res.status(400).json({message:e.message});}
+  });
+
+  app.get("/api/blockchain/operations",requireAuth,(req,res)=>{
+    const wallet=walletFor(req.user.id);
+    const rows=db.prepare("SELECT * FROM blockchain_operations WHERE status IN ('PENDING','SUBMITTED') AND (requestedBy=? OR walletAddress=?) ORDER BY id DESC LIMIT 50").all(req.user.id,wallet?.address||"");
+    res.json({operations:rows.map(op=>({id:op.id,operationType:op.operationType,status:op.status,createdAt:op.createdAt,transaction:envelope(op,payloadFor(op).data)}))});
   });
 
   app.get("/api/blockchain/operations/:id",requireAuth,(req,res)=>{
@@ -224,7 +232,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
     const p=payloadFor(op),wallet=walletFor(req.user.id);
     const allowed=op.requestedBy===req.user.id||(wallet&&wallet.address.toLowerCase()===op.walletAddress.toLowerCase())||p.sellerId===req.user.id||p.targetId===req.user.id||req.user.role==="master_admin";
     if(!allowed)return res.status(403).json({message:"You cannot view this operation."});
-    res.json({operation:{id:op.id,type:op.operationType,status:op.status,txHash:op.txHash,payload:p,errorMessage:op.errorMessage}});
+    res.json({operation:{id:op.id,type:op.operationType,status:op.status,txHash:op.txHash,payload:p,errorMessage:op.errorMessage,transaction:p.data?envelope(op,p.data):null}});
   });
 
   app.post("/api/blockchain/operations/:id/confirm",requireAuth,async(req,res)=>{
