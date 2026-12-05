@@ -128,6 +128,9 @@ async function verifyLifecycleTransaction(db,{actorId,projectId,transactionHash,
 async function confirmLifecycleTransaction(db,transaction,receipt,request=rpcRequest) {
   const project=db.prepare("SELECT * FROM projects WHERE id=?").get(Number(transaction.projectId));
   if(!project) throw new Error("Project linked to this blockchain transaction no longer exists.");
+  if(project.cancelledAt) throw new Error("Project was cancelled before the blockchain transaction was reconciled.");
+  if(transaction.operation==="PROJECT_VERIFICATION"&&project.status!=="Pending Verification") throw new Error("Project is no longer awaiting verification.");
+  if(transaction.operation==="CREDIT_ISSUANCE"&&project.status!=="Verified") throw new Error("Project is no longer in the verified state.");
   const expectedContract=String(process.env.BLOCKCHAIN_CONTRACT_ADDRESS||"").toLowerCase();
   const logs=Array.isArray(receipt.logs)?receipt.logs:[];
   const signature=transaction.operation==="PROJECT_VERIFICATION"
@@ -166,4 +169,4 @@ async function confirmLifecycleTransaction(db,transaction,receipt,request=rpcReq
   }
   throw new Error("Unsupported project lifecycle transaction operation.");
 }
-\nmodule.exports={prepareProjectVerification,prepareCreditIssuance,verifyLifecycleTransaction,readProject,selector,confirmLifecycleTransaction};
+\nmodule.exports={prepareProjectVerification,prepareCreditIssuance,verifyLifecycleTransaction,readProject,selector,confirmLifecycleTransaction,word,addressWord,bytes32};
