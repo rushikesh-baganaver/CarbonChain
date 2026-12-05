@@ -323,6 +323,11 @@ function App() {
     else setAdminPortfolio({ holdings: [], totalCredits: 0, totalSpent: 0, accountCount: 0 });
   }, [currentUser?.id, currentUser?.role]);
 
+  useEffect(() => {
+    if (["admin", "master_admin"].includes(currentUser?.role)) fetchCancellationRecords();
+    else setCancellationRecords([]);
+  }, [currentUser?.id, currentUser?.role]);
+
   // =====================================================
   // FORM
   // =====================================================
@@ -412,6 +417,7 @@ function App() {
       if (!response.ok) throw new Error(data.message || "Unable to authenticate.");
       localStorage.setItem("carbonchain_token", data.token);
       setCurrentUser(data.user);
+      setCurrentPage("dashboard");
       setAuthData({ username: "", email: "", password: "" });
       await refreshData();
     } catch (error) { alert(error.message); }
@@ -422,6 +428,7 @@ function App() {
     try { await apiFetch(`${API_URL}/auth/logout`, { method: "POST" }); } catch (error) { console.error(error); }
     localStorage.removeItem("carbonchain_token");
     setCurrentUser(null);
+    setCurrentPage("dashboard");
     setProjects([]);
     setPortfolio({ holdings: [], totalCredits: 0, totalSpent: 0 });
     setTrades([]);
