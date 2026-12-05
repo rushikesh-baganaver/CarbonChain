@@ -4,6 +4,8 @@ const Database = require("better-sqlite3");
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const blockchain = require("./blockchain");
+const { mountBlockchainRoutes } = require("./blockchain-routes");
 require("dotenv").config();
 
 const app = express();
@@ -688,6 +690,7 @@ app.put("/api/projects/:id/issue", requireAuth, requireRole("reviewer", "admin",
 
 app.put("/api/projects/:id/tokenize", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => {
   try {
+    if (blockchain.config().enabled) return res.status(409).json({ message: "Blockchain mode is active. Use POST /api/blockchain/issuance-intents and confirm the mined transaction before credits are added to the database." });
     const id = Number(req.params.id);
     const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
@@ -734,6 +737,7 @@ app.get("/api/marketplace", (req, res) => {
 
 app.post("/api/marketplace/buy", requireAuth, (req, res) => {
   try {
+    if (blockchain.config().enabled) return res.status(409).json({ message: "Database-only purchases are disabled while blockchain mode is active. Use POST /api/blockchain/marketplace/transfer-intents. Payment is not processed by this prototype." });
     const user = req.user;
     const { tokenId } = req.body;
     const quantity = validPositiveNumber(req.body.credits);
@@ -926,6 +930,12 @@ app.patch("/api/retirement-requests/:id/review", requireAuth, requireRole("revie
     if (decision==="reject") {
       db.prepare("UPDATE retirement_requests SET status='Rejected',reviewedBy=?,reviewNote=?,reviewedAt=CURRENT_TIMESTAMP WHERE id=? AND status='Pending'").run(req.user.id,note,id);
       return res.json({ message: "Retirement request rejected." });
+    }
+    if (blockchain.config().enabled) {
+      if (!blockchain.config().configured) return res.status(503).json({ message: "Blockchain mode is enabled but contract configuration is incomplete." });
+      const updated = db.prepare("UPDATE retirement_requests SET status='Approved',blockchainStatus='AWAITING_HOLDER_TRANSACTION',reviewedBy=?,reviewNote=?,reviewedAt=CURRENT_TIMESTAMP WHERE id=? AND status='Pending'").run(req.user.id,note,id);
+      if (updated.changes !== 1) return res.status(409).json({ message: "This request has already been reviewed." });
+      return res.json({ message: "Retirement approved. The holder must submit the on-chain burn transaction; portfolio balances change only after receipt verification.", blockchainStatus: "AWAITING_HOLDER_TRANSACTION" });
     }
     const holding = db.prepare("SELECT * FROM portfolio WHERE userId=? AND tokenId=?").get(request.userId,request.tokenId);
     if (!holding || Number(holding.creditsOwned)<Number(request.credits)) return res.status(409).json({ message: "Buyer no longer has enough credits to fulfil this request." });
@@ -1155,6 +1165,8 @@ app.get("/api/master-admin/database/backups/:name",requireAuth,requireRole("mast
 // ======================================================
 // START SERVER
 // ======================================================
+
+mountBlockchainRoutes(app, db, requireAuth, requireRole);
 
 app.listen(PORT, () => {
   console.log(`CarbonChain API running at http://localhost:${PORT}`);
