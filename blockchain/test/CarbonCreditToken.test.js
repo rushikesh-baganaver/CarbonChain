@@ -85,6 +85,10 @@ describe("CarbonCreditToken", function () {
     await token.connect(master).setOperationalRole(marketOperator.address, await token.MARKET_OPERATOR_ROLE(), false);
     await expect(token.connect(marketOperator).transferCreditsFrom(alice.address, bob.address, 1001, 1))
       .to.be.revertedWithCustomError(token, "AccessControlUnauthorizedAccount");
+    await expect(token.connect(marketOperator).safeTransferFrom(alice.address, bob.address, 1001, 1, "0x"))
+      .to.be.revertedWithCustomError(token, "AccessControlUnauthorizedAccount");
+    await expect(token.connect(alice).safeTransferFrom(alice.address, bob.address, 1001, 1, "0x"))
+      .not.to.be.reverted;
   });
 
   it("burns credits on retirement and prevents duplicate references", async function () {
