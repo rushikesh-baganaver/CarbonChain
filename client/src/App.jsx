@@ -30,6 +30,9 @@ function App() {
   });
 
   const [trades, setTrades] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [currentPage, setCurrentPage] = useState("dashboard");
   const [retirements, setRetirements] = useState([]);
   const [retirementRequests, setRetirementRequests] = useState([]);
   const [currentUser, setCurrentUser] = useState(null);
@@ -43,9 +46,9 @@ function App() {
   const [adminPortfolioLoading, setAdminPortfolioLoading] = useState(false);
 
   const [showForm, setShowForm] = useState(false);
-  const [showMarketplace, setShowMarketplace] = useState(false);
-  const [showPortfolio, setShowPortfolio] = useState(false);
-  const [showTrades, setShowTrades] = useState(false);
+  const [showMarketplace, setShowMarketplace] = useState(true);
+  const [showPortfolio, setShowPortfolio] = useState(true);
+  const [showTrades, setShowTrades] = useState(true);
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -193,6 +196,24 @@ function App() {
     } catch (error) { console.error(error); }
   };
 
+  const fetchNotifications = async () => {
+    try {
+      const response = await apiFetch(`${API_URL}/notifications`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Failed to load notifications.");
+      setNotifications(Array.isArray(data.notifications) ? data.notifications : []);
+      setUnreadNotifications(Number(data.unread || 0));
+    } catch (error) { console.error(error); }
+  };
+
+  const markNotificationRead = async (notificationId) => {
+    try {
+      const response = await apiFetch(`${API_URL}/notifications/${notificationId}/read`, { method: "PATCH" });
+      if (!response.ok) throw new Error("Unable to update notification.");
+      await fetchNotifications();
+    } catch (error) { alert(error.message); }
+  };
+
   // =====================================================
   // REFRESH EVERYTHING
   // =====================================================
@@ -206,6 +227,7 @@ function App() {
       fetchTrades(),
       fetchRetirements(),
       fetchRetirementRequests(),
+      fetchNotifications(),
     ]);
 
     setLoading(false);
@@ -515,36 +537,27 @@ function App() {
   // DELETE PROJECT
   // =====================================================
 
-  const handleDelete = async (id) => {
-    const confirmed = window.confirm(
-      "Are you sure you want to delete this project?"
-    );
-
-    if (!confirmed) {
-      return;
-    }
+  const handleDelete = async (project) => {
+    const id = typeof project === "object" ? project.id : project;
+    const name = typeof project === "object" ? project.name : "this project";
+    const isAdminCancellation = ["admin", "master_admin"].includes(currentUser?.role);
+    let reason = "";
+    if (isAdminCancellation) {
+      if (!window.confirm(`Cancel "${name}"? It will be removed from the marketplace, active balances will be reversed, and affected accounts will be notified. Completed retirements remain permanent.`)) return;
+      reason = window.prompt("Enter the reason for cancelling this project (at least 5 characters):") || "";
+      if (reason.trim().length < 5) return alert("Cancellation requires a reason of at least 5 characters.");
+    } else if (!window.confirm(`Delete "${name}"? Projects with transaction or review history require administrator cancellation.`)) return;
 
     try {
       setActionId(`delete-${id}`);
-
-      const response = await apiFetch(
-        `${API_URL}/projects/${id}`,
-        {
-          method: "DELETE",
-        }
-      );
-
+      const response = await apiFetch(`${API_URL}/projects/${id}`, {
+        method: "DELETE",
+        ...(isAdminCancellation ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason }) } : {}),
+      });
       const data = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(
-          data.message || "Failed to delete project"
-        );
-      }
-
+      if (!response.ok) throw new Error(data.message || "Unable to delete or cancel project.");
       await refreshData();
-
-      alert("Project deleted successfully.");
+      alert(data.message || "Project removed.");
     } catch (error) {
       console.error(error);
       alert(error.message);
@@ -735,8 +748,32 @@ function App() {
             DASHBOARD
         ================================================= */}
 
-        <h2>{isMasterAdmin ? "Master Admin Dashboard" : isStaff ? "Admin Dashboard" : "My Dashboard"}</h2>
+        <nav className="main-nav" aria-label="Main navigation">
+          {[
+            ["dashboard", "Dashboard"],
+            ["projects", isStaff ? "Project Management" : "My Projects"],
+            ["marketplace", "Marketplace"],
+            ["portfolio", isStaff ? "Platform Portfolios" : "My Portfolio"],
+            ["transactions", "Transactions"],
+            ["retirement", "Retirements"],
+            ["notifications", `Notifications${unreadNotifications ? ` (${unreadNotifications})` : ""}`],
+            ...(isMasterAdmin ? [["accounts", "Accounts"]] : []),
+          ].map(([page, label]) => (
+            <button key={page} type="button" className={currentPage === page ? "active" : ""} onClick={() => setCurrentPage(page)}>{label}</button>
+          ))}
+        </nav>
+        <h2>{({
+          dashboard: isMasterAdmin ? "Master Admin Dashboard" : isStaff ? "Admin Dashboard" : "My Dashboard",
+          projects: isStaff ? "Project Management" : "My Environmental Projects",
+          marketplace: "Carbon Credit Marketplace",
+          portfolio: isStaff ? "Platform Credit Portfolios" : "My Carbon Portfolio",
+          transactions: isStaff ? "Platform Trading History" : "My Trading History",
+          retirement: "Retirement Management",
+          notifications: "Notifications",
+          accounts: "Account Management",
+        })[currentPage]}</h2>
 
+        {currentPage === "dashboard" && (
         <div className="stats">
 
           <div className="card">
@@ -773,8 +810,9 @@ function App() {
           </div>
 
         </div>
+        )}
 
-        {isMasterAdmin && (
+        {currentPage === "accounts" && isMasterAdmin && (
           <section className="admin-users-section">
             <div className="section-header">
               <div><h2>Master Admin: Account Management</h2><p>Only you can grant or remove administrator privileges.</p></div>
@@ -803,7 +841,7 @@ function App() {
             WORKFLOW
         ================================================= */}
 
-        {!isStaff && (
+        {currentPage === "dashboard" && (
         <section className="workflow">
 
           <h2>CarbonChain Workflow</h2>
@@ -847,6 +885,7 @@ function App() {
             PROJECTS
         ================================================= */}
 
+        {currentPage === "projects" && (
         <section className="project-section">
 
           <div className="section-header">
@@ -1186,20 +1225,20 @@ function App() {
 
                       )}
 
-                      {project.ownerId === currentUser.id && <button
+                      {(project.ownerId === currentUser.id || ["admin", "master_admin"].includes(currentUser.role)) && <button
                         className="delete-btn"
                         disabled={
                           actionId ===
                           `delete-${project.id}`
                         }
                         onClick={() =>
-                          handleDelete(project.id)
+                          handleDelete(project)
                         }
                       >
                         {actionId ===
                         `delete-${project.id}`
-                          ? "Deleting..."
-                          : "Delete"}
+                          ? "Processing..."
+                          : ["admin", "master_admin"].includes(currentUser.role) ? "Delete / Cancel Project" : "Delete"}
                       </button>}
 
                     </div>
@@ -1223,11 +1262,13 @@ function App() {
           )}
 
         </section>
+        )}
 
         {/* =================================================
             MARKETPLACE
         ================================================= */}
 
+        {currentPage === "marketplace" && (
         <section className="project-section">
 
           <div className="section-header">
@@ -1346,6 +1387,7 @@ function App() {
 
                         <button className="tokenize-btn" disabled={actionId === "buy-" + item.tokenId} onClick={() => handleBuyCredits(item.tokenId,item.availableCredits)}>Buy Credits</button>
                         {isStaff && <button className="edit-btn" disabled={actionId === "price-" + item.tokenId} onClick={() => updateCreditPrice(item)}>Change Credit Price</button>}
+                        {["admin", "master_admin"].includes(currentUser.role) && <button className="delete-btn" disabled={actionId === "delete-" + item.projectId} onClick={() => handleDelete({id:item.projectId,name:item.name})}>Delete / Cancel Project</button>}
 
                       </div>
 
@@ -1366,12 +1408,13 @@ function App() {
           )}
 
         </section>
+        )}
 
         {/* =================================================
             PORTFOLIO
         ================================================= */}
 
-        {!isStaff && (
+        {currentPage === "portfolio" && !isStaff && (
         <section className="project-section">
 
           <div className="section-header">
@@ -1526,7 +1569,7 @@ function App() {
         </section>
         )}
 
-        {isStaff && (
+        {currentPage === "portfolio" && isStaff && (
           <section className="project-section admin-portfolio-section">
             <div className="section-header">
               <div>
@@ -1564,7 +1607,7 @@ function App() {
           </section>
         )}
 
-        {isStaff && (
+        {currentPage === "retirement" && isStaff && (
           <section className="project-section">
             <div className="section-header"><h2>Retirement Requests</h2><button type="button" onClick={fetchRetirementRequests}>Refresh Requests</button></div>
             {retirementRequests.length === 0 ? <div className="empty">No retirement requests found.</div> : (
@@ -1587,7 +1630,7 @@ function App() {
             )}
           </section>
         )}
-        {!isStaff && retirementRequests.length > 0 && (
+        {currentPage === "retirement" && !isStaff && retirementRequests.length > 0 && (
           <section className="project-section">
             <div className="section-header"><h2>My Retirement Requests</h2></div>
             <div className="project-list">
@@ -1607,6 +1650,7 @@ function App() {
             RETIREMENT HISTORY
         ================================================= */}
 
+        {currentPage === "retirement" && (
         <section className="project-section">
           <div className="section-header">
             <h2>{isStaff ? "Platform Retirement Ledger" : "My Retirement History"}</h2>
@@ -1658,11 +1702,13 @@ function App() {
             </div>
           )}
         </section>
+        )}
 
         {/* =================================================
             TRADE HISTORY
         ================================================= */}
 
+        {currentPage === "transactions" && (
         <section className="project-section">
 
           <div className="section-header">
@@ -1774,6 +1820,23 @@ function App() {
           )}
 
         </section>
+        )}
+
+        {currentPage === "notifications" && (
+          <section className="project-section">
+            <div className="section-header"><h2>Account Notifications</h2><button type="button" onClick={fetchNotifications}>Refresh</button></div>
+            {notifications.length === 0 ? <div className="empty">You have no notifications.</div> : (
+              <div className="project-list">
+                {notifications.map((item) => (
+                  <article className={`notification-card ${item.isRead ? "read" : "unread"}`} key={item.id}>
+                    <div><strong>{item.title}</strong><p>{item.message}</p><small>{new Date(item.createdAt.replace(" ", "T") + "Z").toLocaleString()}</small></div>
+                    {!item.isRead && <button type="button" onClick={() => markNotificationRead(item.id)}>Mark as read</button>}
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
       </main>
 
