@@ -21,9 +21,9 @@ function createBlockchainGovernanceTables(db) {
       revokedBy INTEGER,
       revokedAt TEXT,
       UNIQUE(userId, permission),
-      FOREIGN KEY(userId) REFERENCES users(id),
-      FOREIGN KEY(grantedBy) REFERENCES users(id),
-      FOREIGN KEY(revokedBy) REFERENCES users(id)
+      FOREIGN KEY(userId) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY(grantedBy) REFERENCES users(id) ON DELETE SET NULL,
+      FOREIGN KEY(revokedBy) REFERENCES users(id) ON DELETE SET NULL
     );
     CREATE INDEX IF NOT EXISTS idx_blockchain_delegations_active
       ON blockchain_role_delegations(userId, permission, revokedAt);
