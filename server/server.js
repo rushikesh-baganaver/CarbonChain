@@ -1,6 +1,7 @@
 const express = require("express");
 const cors = require("cors");
 const Database = require("better-sqlite3");
+require("dotenv").config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
