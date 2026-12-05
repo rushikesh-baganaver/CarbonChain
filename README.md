@@ -5,7 +5,7 @@ CarbonChain is a student project exploring how environmental projects and carbon
 
 The prototype currently uses a React frontend, an Express backend, and an SQLite database. It supports project registration and management, a simulated carbon-credit lifecycle, a marketplace, demo buyer portfolios, purchases, and retirement records.
 
-> **Important project status:** This is a local development prototype. The current demo user system is not secure authentication. Credit issuance and trading are simulated in SQLite. The Python Proof-of-Impact Oracle, Solidity smart contracts, blockchain transactions, and MetaMask integration are not implemented yet. This prototype is not a certified carbon registry or a production carbon-credit marketplace.
+> **Important project status:** This is a local development prototype. The current demo user system is not secure authentication. Credit issuance and trading are simulated in SQLite. The initial Python evidence-screening service now exists as a separate prototype. It is not yet connected to the Node.js backend and does not verify real environmental impact. Solidity smart contracts, blockchain transactions, and MetaMask integration are not implemented yet. This prototype is not a certified carbon registry or a production carbon-credit marketplace.
 
 ---
 
@@ -67,7 +67,7 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 | Backend | Node.js, Express | Implemented |
 | Database | SQLite, better-sqlite3 | Implemented |
 | Version control | Git, GitHub | Used |
-| Proof-of-Impact Oracle | Python | Planned |
+| Evidence-screening service | Python, FastAPI | Initial standalone prototype; not integrated |
 | Smart contracts | Solidity | Planned |
 | Blockchain development | Hardhat | Planned |
 | Wallet connection | MetaMask | Planned |
@@ -97,7 +97,7 @@ CarbonChain/
 └── package-lock.json
 ```
 
-The Python oracle and Solidity contract folders will be added when those components are developed.
+The standalone Python evidence-screening prototype is in `oracle/`. It is not yet integrated with the Express backend. The Solidity contract folder will be added when blockchain development begins.
 
 ## 5. Run the project locally
 
@@ -175,9 +175,15 @@ The retirement endpoint checks the buyer's portfolio balance, reduces that balan
 
 The `userId` parameter is a demo selector, not authentication. Do not expose this API as a real financial or environmental-credit service without implementing proper identity, authorization, validation, audit, and operational controls.
 
-## 7. Planned Proof-of-Impact Oracle
+## 7. Initial Python evidence-screening service
 
-The intended Oracle will assess environmental evidence before a project can be approved for credit issuance.
+The first Python service is available in the `oracle/` folder. It currently performs basic completeness checks on submitted project information and returns either `READY_FOR_HUMAN_REVIEW` or `NEEDS_MORE_INFORMATION`.
+
+It is a standalone prototype and is not yet connected to the Express backend. A successful result only means the written submission appears complete enough for a human review. It does not prove environmental impact, authenticate evidence, certify credits, or authorize issuance.
+
+See [oracle/README.md](oracle/README.md) for setup, API, and test instructions.
+
+The longer-term Proof-of-Impact Oracle may include evidence integrity checks, measurement review, and independent verification workflows.
 
 Proposed high-level flow:
 
