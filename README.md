@@ -32,9 +32,10 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 - Project status and lifecycle actions.
 - Dashboard statistics.
 - Carbon-credit marketplace.
-- Demo buyer portfolio.
-- Purchase and trade history views.
+- Demo account selector for switching between local test users.
+- User-specific buyer portfolios and purchase history.
 - Buyer-owned credit retirement action.
+- Retirement history view with permanent reference IDs and dates.
 
 ### Backend
 - Node.js and Express REST API.
@@ -42,7 +43,8 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 - Project registration, verification, issuance, and tokenization routes.
 - Marketplace listing and simulated purchase transactions.
 - Demo user records.
-- User-scoped portfolio and trade-history queries.
+- User-scoped portfolio, trade-history, and retirement-history queries.
+- Demo account switching in the frontend (not secure authentication).
 - Buyer-owned credit retirement.
 - Retirement ledger with unique retirement references.
 - Project deletion checks that reject deletion when transaction, portfolio, or retirement history exists.
