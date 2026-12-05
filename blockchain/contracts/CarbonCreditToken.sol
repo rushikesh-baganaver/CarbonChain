@@ -28,9 +28,11 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
 
     address public immutable masterAdmin;
     mapping(uint256 => bool) public knownProjectToken;
+    mapping(uint256 => uint256) public issuanceCap;
     mapping(bytes32 => bool) public usedRetirementReference;
 
     event OperationalRoleUpdated(address indexed account, bytes32 indexed role, bool enabled, address indexed changedBy);
+    event ProjectIssuanceCapSet(uint256 indexed tokenId, uint256 cap, address indexed changedBy);
     event CreditsIssued(address indexed recipient, uint256 indexed tokenId, uint256 amount, address indexed issuedBy);
     event CreditsRetired(address indexed holder, uint256 indexed tokenId, uint256 amount, bytes32 indexed retirementRef, address retiredBy);
     event PlatformPauseChanged(bool paused, address indexed changedBy);
@@ -41,6 +43,8 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
     error MasterAdminIsImmutable();
     error UnknownProjectToken();
     error ProjectTokenAlreadyIssued();
+    error IssuanceCapNotSet();
+    error IssuanceAmountMustMatchCap();
     error InvalidAmount();
     error EmptyRetirementReference();
     error RetirementReferenceAlreadyUsed();
@@ -97,6 +101,18 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
         super.renounceRole(role, callerConfirmation);
     }
 
+    /**
+     * The immutable Master Admin approves the exact verified credit quantity
+     * before a delegated issuer is allowed to mint a project's token batch.
+     * The cap may be corrected before issuance, but never after minting.
+     */
+    function setProjectIssuanceCap(uint256 tokenId, uint256 cap) external onlyMasterAdmin {
+        if (knownProjectToken[tokenId]) revert ProjectTokenAlreadyIssued();
+        if (cap == 0) revert InvalidAmount();
+        issuanceCap[tokenId] = cap;
+        emit ProjectIssuanceCapSet(tokenId, cap, msg.sender);
+    }
+
     function issueCredits(address recipient, uint256 tokenId, uint256 amount)
         external
         onlyRole(ISSUER_ROLE)
@@ -105,6 +121,8 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
         if (recipient == address(0)) revert InvalidAccount();
         if (amount == 0) revert InvalidAmount();
         if (knownProjectToken[tokenId]) revert ProjectTokenAlreadyIssued();
+        if (issuanceCap[tokenId] == 0) revert IssuanceCapNotSet();
+        if (amount != issuanceCap[tokenId]) revert IssuanceAmountMustMatchCap();
 
         knownProjectToken[tokenId] = true;
         _mint(recipient, tokenId, amount, "");
