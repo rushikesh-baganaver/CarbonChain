@@ -825,6 +825,7 @@ app.get("/api/projects/:id/blockchain-registration/status", requireAuth, async (
     const registered = BigInt("0x"+result.slice(66,130)) === 1n;
     if (!registered) return res.json({ status:"SUBMITTED_NOT_CONFIRMED", project });
     db.prepare("UPDATE projects SET blockchainRegistrationStatus=?,blockchainTokenId=? WHERE id=?").run("CONFIRMED",tokenId.toString(),projectId);
+    db.prepare("UPDATE blockchain_project_registration_intents SET status=? WHERE projectId=? AND status=?").run("CONFIRMED",projectId,"SUBMITTED");
     return res.json({ status:"CONFIRMED", tokenId:tokenId.toString(), project:db.prepare("SELECT * FROM projects WHERE id=?").get(projectId) });
   } catch (error) { return res.status(503).json({ message:error.message || "Unable to read blockchain registration status." }); }
 });
