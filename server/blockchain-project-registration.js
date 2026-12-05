@@ -1,5 +1,4 @@
 const crypto = require("node:crypto");
-const ROLE_HASH = "0x" + crypto.createHash("sha3-256").update("PROJECT_REGISTRAR_ROLE").digest("hex");
 
 function pad32(value) {
   const v = String(value || "").replace(/^0x/i, "").toLowerCase();
