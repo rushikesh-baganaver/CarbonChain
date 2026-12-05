@@ -23,6 +23,7 @@ async function rpcRequest(url, method, params = []) {
 }
 async function prepareProjectRegistration(db, { actorId, projectId }, request = rpcRequest) {
   const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(Number(projectId));
+  if (process.env.BLOCKCHAIN_ENABLED !== "true") throw new Error("Set BLOCKCHAIN_ENABLED=true before preparing blockchain transactions.");
   if (!project) throw new Error("Project was not found.");
   if (project.status !== "Pending Verification" || project.cancelledAt) throw new Error("Only active projects awaiting human verification can be registered on-chain.");
   if (project.blockchainRegistrationStatus === "SUBMITTED") throw new Error("A project registration transaction is already awaiting confirmation.");
@@ -54,6 +55,7 @@ async function prepareProjectRegistration(db, { actorId, projectId }, request = 
   return {projectId:Number(project.id),projectRef,metadataURI,from:wallet.walletAddress,chainId,contractAddress,data,payloadHash};
 }
 async function verifyProjectRegistrationTransaction(db, { actorId, projectId, transactionHash }, request = rpcRequest) {
+  if (process.env.BLOCKCHAIN_ENABLED !== "true") throw new Error("Blockchain transaction recording is disabled until BLOCKCHAIN_ENABLED=true.");
   const hash = String(transactionHash || "").trim();
   if (!/^0x[a-fA-F0-9]{64}$/.test(hash)) throw new Error("A valid transaction hash is required.");
   const pending = db.prepare("SELECT * FROM blockchain_project_registration_intents WHERE projectId = ? AND actorId = ? AND status = 'PREPARED' AND createdAt >= datetime('now','-15 minutes') ORDER BY id DESC LIMIT 1").get(Number(projectId),Number(actorId));
