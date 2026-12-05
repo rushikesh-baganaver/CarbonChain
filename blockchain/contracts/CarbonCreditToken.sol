@@ -133,6 +133,17 @@ contract CarbonCreditToken is ERC1155, AccessControl {
         emit CreditsRetired(projectRef, tokenId, msg.sender, amount, retirementRef);
     }
 
+    // ERC1155 and AccessControl both implement ERC165 interface detection.
+    // Resolve the inheritance override explicitly for Solidity.
+    function supportsInterface(bytes4 interfaceId)
+        public
+        view
+        override(ERC1155, AccessControl)
+        returns (bool)
+    {
+        return super.supportsInterface(interfaceId);
+    }
+
     function getProject(bytes32 projectRef) external view returns (Project memory) {
         return _requireProjectView(projectRef);
     }
