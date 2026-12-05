@@ -145,6 +145,7 @@ async function confirmLifecycleTransaction(db,transaction,receipt,request=rpcReq
        verifier!==String(transaction.fromAddress||"").toLowerCase()) throw new Error("Verification event does not match the prepared project, hash or reviewer wallet.");
     db.prepare("UPDATE projects SET status='Verified',blockchainVerificationStatus='CONFIRMED',blockchainVerificationTx=? WHERE id=?")
       .run(transaction.transactionHash,project.id);
+    db.prepare("UPDATE blockchain_project_lifecycle_intents SET status='CONFIRMED' WHERE projectId=? AND operation='PROJECT_VERIFICATION' AND status='SUBMITTED'").run(project.id);
     return {verified:true};
   }
   if(transaction.operation==="CREDIT_ISSUANCE") {
@@ -163,6 +164,7 @@ async function confirmLifecycleTransaction(db,transaction,receipt,request=rpcReq
        issuanceRef!==(project.blockchainIssuanceRef||"").toLowerCase()) throw new Error("CreditsIssued event does not match the prepared project issuance.");
     db.prepare("UPDATE projects SET status='Issued',issuedCredits=?,blockchainIssuanceStatus='CONFIRMED',blockchainIssuanceTx=? WHERE id=?")
       .run(Number(amount),transaction.transactionHash,project.id);
+    db.prepare("UPDATE blockchain_project_lifecycle_intents SET status='CONFIRMED' WHERE projectId=? AND operation='CREDIT_ISSUANCE' AND status='SUBMITTED'").run(project.id);
     return {issued:true,amount:amount.toString(),tokenId:tokenId.toString(),recipient};
   }
   throw new Error("Unsupported project lifecycle transaction operation.");
@@ -171,8 +173,10 @@ async function confirmLifecycleTransaction(db,transaction,receipt,request=rpcReq
 function markLifecycleTransactionFailed(db,transaction) {
   if(transaction.operation==="PROJECT_VERIFICATION") {
     db.prepare("UPDATE projects SET blockchainVerificationStatus='FAILED' WHERE id=? AND blockchainVerificationTx IS NULL").run(Number(transaction.projectId));
+    db.prepare("UPDATE blockchain_project_lifecycle_intents SET status='FAILED' WHERE projectId=? AND operation='PROJECT_VERIFICATION' AND status='SUBMITTED'").run(Number(transaction.projectId));
   } else if(transaction.operation==="CREDIT_ISSUANCE") {
     db.prepare("UPDATE projects SET blockchainIssuanceStatus='FAILED' WHERE id=? AND blockchainIssuanceTx IS NULL").run(Number(transaction.projectId));
+    db.prepare("UPDATE blockchain_project_lifecycle_intents SET status='FAILED' WHERE projectId=? AND operation='CREDIT_ISSUANCE' AND status='SUBMITTED'").run(Number(transaction.projectId));
   } else if(transaction.operation==="PROJECT_REGISTRATION") {
     db.prepare("UPDATE projects SET blockchainRegistrationStatus='FAILED' WHERE id=? AND blockchainRegistrationTx=?").run(Number(transaction.projectId),transaction.transactionHash);
   }
