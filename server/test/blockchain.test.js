@@ -72,7 +72,7 @@ test("reports network and block details for a valid RPC", async () => {
   assert.equal(status.chainId, 31337);
   assert.equal(status.blockNumber, 42);
   assert.equal(status.writesEnabled, false);
-  assert.deepEqual(calls.map(call => call.method).sort(), ["eth_chainId", "eth_blockNumber"]);
+  assert.deepEqual(calls.map(call => call.method).sort(), ["eth_blockNumber", "eth_chainId"]);
 });
 
 test("detects a configured contract with deployed bytecode", async () => {
