@@ -551,20 +551,40 @@ function App() {
     }] });
   };
 
+  const sendAndConfirmBlockchainOperation = async (operationId, transaction, existingHash = null) => {
+    let txHash = existingHash;
+    if (!txHash) {
+      txHash = await submitBlockchainTransaction(transaction);
+      const submittedResponse = await apiFetch(API_URL + "/blockchain/operations/" + operationId + "/submitted", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
+      });
+      const submitted = await submittedResponse.json().catch(() => ({}));
+      if (!submittedResponse.ok) throw new Error(submitted.message || "Could not record the submitted transaction hash. Keep this hash: " + txHash);
+    }
+    let receipt = null;
+    for (let attempt = 0; attempt < 90; attempt += 1) {
+      receipt = await window.ethereum.request({ method: "eth_getTransactionReceipt", params: [txHash] });
+      if (receipt) break;
+      await new Promise(resolve => window.setTimeout(resolve, 2000));
+    }
+    if (!receipt) throw new Error("Transaction is still pending. Its hash has been saved as operation #" + operationId + ": " + txHash + ". Refresh the Blockchain page and retry confirmation later.");
+    const response = await apiFetch(API_URL + "/blockchain/operations/" + operationId + "/confirm", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.message || "Transaction mined but reconciliation is pending. Hash: " + txHash);
+    return { txHash, result };
+  };
+
   const executeBlockchainOperation = async (id) => {
     try {
       setBlockchainBusy(true);
       const detailResponse = await apiFetch(API_URL + "/blockchain/operations/" + id);
       const detail = await detailResponse.json().catch(() => ({}));
       if (!detailResponse.ok || !detail.operation?.transaction) throw new Error(detail.message || "Transaction details unavailable.");
-      const txHash = await submitBlockchainTransaction(detail.operation.transaction);
-      const response = await apiFetch(API_URL + "/blockchain/operations/" + id + "/confirm", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.message || "Transaction sent but not reconciled. Hash: " + txHash);
+      const { txHash, result } = await sendAndConfirmBlockchainOperation(id, detail.operation.transaction, detail.operation.txHash || null);
       await Promise.all([fetchBlockchain(), refreshData()]);
-      alert(result.message + "\n" + txHash);
+      alert(result.message + "\\n" + txHash);
     } catch (error) { alert(error.message); }
     finally { setBlockchainBusy(false); }
   };
