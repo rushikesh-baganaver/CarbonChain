@@ -98,3 +98,27 @@ main > h2 { text-align: center; margin-bottom: 18px; }
 }
 
 .stats { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+
+
+/* Python evidence-screening result */
+.oracle-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid #d8dfdc;
+  border-radius: 7px;
+  background: #f8faf9;
+  font-size: 13px;
+}
+
+.oracle-result small {
+  color: #65716d;
+  line-height: 1.45;
+}
+
+.assessment-ready { color: #216b40; font-weight: 700; }
+.assessment-incomplete { color: #9a5b16; font-weight: 700; }
+.screen-btn { background: #356f8d; }
