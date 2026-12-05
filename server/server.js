@@ -261,19 +261,20 @@ app.post("/api/auth/register", (req, res) => {
     const email = String(req.body.email || "").trim().toLowerCase();
     const password = String(req.body.password || "");
     if (username.length < 2 || username.length > 50) return res.status(400).json({ message: "Name must be between 2 and 50 characters." });
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ message: "Enter a valid email address." });
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) return res.status(400).json({ message: "Enter a valid email address." });
     if (password.length < 8 || password.length > 128) return res.status(400).json({ message: "Password must contain between 8 and 128 characters." });
     const salt = crypto.randomBytes(16).toString("hex");
     const passwordHash = crypto.scryptSync(password, salt, 64).toString("hex");
-    const role = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase() === email ? "admin" : "user";
     const createUser = db.transaction(() => {
+      const existingAccounts = db.prepare("SELECT COUNT(*) AS count FROM users WHERE email IS NOT NULL").get().count;
+      const role = existingAccounts === 0 ? "master_admin" : "user";
       const result = db.prepare("INSERT INTO users (username, email, passwordHash, passwordSalt, role) VALUES (?, ?, ?, ?, ?)").run(username, email, passwordHash, salt, role);
-      const firstDeveloper = db.prepare("SELECT id FROM users WHERE role = ? AND email IS NOT NULL ORDER BY id ASC LIMIT 1").get("user");
-      if (firstDeveloper) {
-        db.prepare("UPDATE projects SET ownerId = ? WHERE ownerId IS NULL").run(firstDeveloper.id);
-        db.prepare("UPDATE portfolio SET userId = ? WHERE userId = 1").run(firstDeveloper.id);
-        db.prepare("UPDATE trades SET userId = ? WHERE userId = 1").run(firstDeveloper.id);
-        db.prepare("UPDATE retirements SET userId = ? WHERE userId = 1").run(firstDeveloper.id);
+      const firstAccount = db.prepare("SELECT id FROM users WHERE email IS NOT NULL ORDER BY id ASC LIMIT 1").get();
+      if (firstAccount) {
+        db.prepare("UPDATE projects SET ownerId = ? WHERE ownerId IS NULL").run(firstAccount.id);
+        db.prepare("UPDATE portfolio SET userId = ? WHERE userId = 1").run(firstAccount.id);
+        db.prepare("UPDATE trades SET userId = ? WHERE userId = 1").run(firstAccount.id);
+        db.prepare("UPDATE retirements SET userId = ? WHERE userId = 1").run(firstAccount.id);
       }
       return result.lastInsertRowid;
     });
@@ -295,10 +296,6 @@ app.post("/api/auth/login", (req, res) => {
     const supplied = crypto.scryptSync(password, user.passwordSalt, 64);
     const stored = Buffer.from(user.passwordHash, "hex");
     if (stored.length !== supplied.length || !crypto.timingSafeEqual(stored, supplied)) return res.status(401).json({ message: "Email or password is incorrect." });
-    if (process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase() === email && user.role !== "admin") {
-      db.prepare("UPDATE users SET role = ? WHERE id = ?").run("admin", user.id);
-      user.role = "admin";
-    }
     return res.json({ message: "Login successful.", user: { id: user.id, username: user.username, email: user.email, role: user.role }, token: createSession(user.id) });
   } catch (error) {
     return errorResponse(res, error, "Failed to log in.");
@@ -309,6 +306,23 @@ app.get("/api/auth/me", requireAuth, (req, res) => res.json({ user: req.user }))
 app.post("/api/auth/logout", requireAuth, (req, res) => {
   db.prepare("DELETE FROM sessions WHERE id = ?").run(req.sessionId);
   return res.json({ message: "Logged out successfully." });
+});
+// Only the original master administrator can view accounts or change admin privileges.
+app.get("/api/admin/users", requireAuth, requireRole("master_admin"), (req, res) => {
+  const users = db.prepare("SELECT id, username, email, role, createdAt FROM users WHERE email IS NOT NULL ORDER BY id ASC").all();
+  return res.json({ users });
+});
+
+app.patch("/api/admin/users/:id/role", requireAuth, requireRole("master_admin"), (req, res) => {
+  const id = Number(req.params.id);
+  const role = String(req.body.role || "");
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid user ID." });
+  if (!["user", "admin"].includes(role)) return res.status(400).json({ message: "Role must be user or admin. Master administrator status cannot be assigned or removed here." });
+  const target = db.prepare("SELECT id, username, role FROM users WHERE id = ? AND email IS NOT NULL").get(id);
+  if (!target) return res.status(404).json({ message: "Account not found." });
+  if (target.role === "master_admin") return res.status(403).json({ message: "The master administrator account cannot be changed." });
+  db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, id);
+  return res.json({ message: role === "admin" ? "Administrator privileges granted." : "Administrator privileges removed.", user: { id, username: target.username, role } });
 });
 // ======================================================
 // PROJECTS AND DASHBOARD
