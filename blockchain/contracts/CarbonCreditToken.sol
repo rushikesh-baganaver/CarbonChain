@@ -47,6 +47,7 @@ contract CarbonCreditToken is ERC1155, AccessControl, Pausable {
 
     error InvalidProjectReference();
     error ProjectAlreadyRegistered();
+    error ProjectAlreadyVerified();
     error ProjectNotRegistered();
     error ProjectNotVerified();
     error ProjectInactive();
@@ -154,6 +155,7 @@ contract CarbonCreditToken is ERC1155, AccessControl, Pausable {
     {
         Project storage project = _requireProject(projectRef);
         if (!project.active) revert ProjectInactive();
+        if (project.verified) revert ProjectAlreadyVerified();
         if (verificationHash == bytes32(0)) revert InvalidReference();
 
         project.verified = true;
