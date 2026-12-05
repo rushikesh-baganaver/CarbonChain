@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import "./App.css";
 
 const API_URL = "http://localhost:5000/api";
-const DEMO_USER_ID = 1;
 
 function App() {
   const [projects, setProjects] = useState([]);
@@ -25,6 +24,8 @@ function App() {
 
   const [trades, setTrades] = useState([]);
   const [retirements, setRetirements] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [currentUserId, setCurrentUserId] = useState(1);
 
   const [showForm, setShowForm] = useState(false);
   const [showMarketplace, setShowMarketplace] = useState(false);
@@ -43,6 +44,21 @@ function App() {
     carbonReduction: "",
     evidence: "",
   });
+
+  // =====================================================
+  // FETCH DEMO USERS
+  // =====================================================
+
+  const fetchUsers = async () => {
+    try {
+      const response = await fetch(`${API_URL}/users`);
+      if (!response.ok) throw new Error("Failed to fetch demo users");
+      const data = await response.json();
+      setUsers(Array.isArray(data) ? data : []);
+    } catch (error) {
+      console.error("Error fetching demo users:", error);
+    }
+  };
 
   // =====================================================
   // FETCH PROJECTS
@@ -111,7 +127,7 @@ function App() {
 
   const fetchPortfolio = async () => {
     try {
-      const response = await fetch(`${API_URL}/portfolio`);
+      const response = await fetch(`${API_URL}/portfolio?userId=${currentUserId}`);
 
       if (!response.ok) {
         throw new Error("Failed to fetch portfolio");
@@ -131,7 +147,7 @@ function App() {
 
   const fetchTrades = async () => {
     try {
-      const response = await fetch(`${API_URL}/trades`);
+      const response = await fetch(`${API_URL}/trades?userId=${currentUserId}`);
 
       if (!response.ok) {
         throw new Error("Failed to fetch trades");
@@ -152,7 +168,7 @@ function App() {
 
   const fetchRetirements = async () => {
     try {
-      const response = await fetch(`${API_URL}/retirements?userId=${DEMO_USER_ID}`);
+      const response = await fetch(`${API_URL}/retirements?userId=${currentUserId}`);
 
       if (!response.ok) {
         throw new Error("Failed to fetch retirement history");
@@ -171,6 +187,7 @@ function App() {
 
   const refreshData = async () => {
     await Promise.all([
+      fetchUsers(),
       fetchProjects(),
       fetchStats(),
       fetchMarketplace(),
@@ -184,7 +201,7 @@ function App() {
 
   useEffect(() => {
     refreshData();
-  }, []);
+  }, [currentUserId]);
 
   // =====================================================
   // FORM
@@ -375,6 +392,7 @@ function App() {
           },
 
           body: JSON.stringify({
+            userId: currentUserId,
             tokenId,
             credits: quantity,
           }),
@@ -438,7 +456,7 @@ function App() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          userId: DEMO_USER_ID,
+          userId: currentUserId,
           tokenId: holding.tokenId,
           credits: quantity,
           reason: reason.trim() || null,
@@ -527,6 +545,20 @@ function App() {
         <p>
           Carbon-credit management prototype with simulated issuance and trading
         </p>
+        <div className="demo-user-control">
+          <label htmlFor="demo-user">Demo account:</label>
+          <select
+            id="demo-user"
+            value={currentUserId}
+            onChange={(event) => setCurrentUserId(Number(event.target.value))}
+            disabled={users.length === 0}
+          >
+            {users.map((user) => (
+              <option key={user.id} value={user.id}>{user.username}</option>
+            ))}
+          </select>
+          <small>Demo account switching only. This is not secure login.</small>
+        </div>
       </header>
 
       <main>
@@ -558,6 +590,11 @@ function App() {
             <p>
               {stats.creditsIssued} tCO₂e
             </p>
+          </div>
+
+          <div className="card">
+            <h3>Credits Tokenized</h3>
+            <p>{stats.tokenizedCredits} tCO₂e</p>
           </div>
 
           <div className="card">
