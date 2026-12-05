@@ -98,6 +98,33 @@ The RPC provider must support standard `eth_chainId`, `web3_sha3`, and `eth_call
 
 **Operational note:** wallet linking requires an RPC URL even when general blockchain status monitoring is disabled. For local development, run a Hardhat node and set the RPC URL to `http://127.0.0.1:8545` and chain ID to `31337`. The connected MetaMask account must use that same local network. Never point the Master Admin root wallet at a public network until contract review and the deployment plan are complete.
 
+
+## Application-to-contract role synchronization preparation
+
+The protected Master Admin root can request a validated transaction payload for an explicit Solidity role grant or revocation:
+
+`POST /api/master-admin/blockchain/role-sync/prepare`
+
+Example body:
+
+```json
+{ "targetUserId": 12, "permission": "PROJECT_VERIFY", "action": "GRANT" }
+```
+
+This endpoint is deliberately a **preparation-only** step. It verifies the persisted application root, the linked root wallet, the target account's linked wallet, the matching application delegation state, configured RPC chain, deployed contract bytecode, and the root wallet's on-chain `DEFAULT_ADMIN_ROLE`. It then returns the contract address and ABI-encoded `grantRole(bytes32,address)` or `revokeRole(bytes32,address)` call data for a future MetaMask client-side signing step. It never broadcasts a transaction.
+
+Current role mapping:
+- `PROJECT_REGISTER` → `PROJECT_REGISTRAR_ROLE`
+- `PROJECT_VERIFY` and `PROJECT_DEACTIVATE` → `VERIFIER_ROLE`
+- `CREDIT_ISSUE` → `ISSUER_ROLE`
+- `CREDIT_TRANSFER` and `CREDIT_RETIRE` are holder actions, not assignable Solidity roles.
+- `CONTRACT_PAUSE` and `CONTRACT_UNPAUSE` remain reserved for the on-chain root and cannot be delegated.
+
+A grant requires an active application delegation. A revocation requires the application delegation to have been revoked first. The Master Admin must review and sign the returned call in MetaMask in the next integration step. Until that client-side submission and transaction-ledger recording workflow is completed, this endpoint does not synchronize roles on-chain and must not be described as doing so.
+
+Additional server configuration:
+- `BLOCKCHAIN_CONTRACT_ADDRESS`: deployed CarbonCreditToken address on the configured chain.
+
 ## On-demand transaction receipt reconciliation
 
 The Master Admin control centre can ask the backend to reconcile locally recorded `SUBMITTED` transactions with the configured chain's receipts. The endpoint is:
