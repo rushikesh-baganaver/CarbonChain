@@ -37,6 +37,7 @@ test("verifies the submitted transaction belongs to the root and targets the con
   db.prepare("INSERT INTO users VALUES (2, 'reviewer')").run();
   db.prepare("INSERT INTO wallet_accounts VALUES (2, ?)").run(WALLET);
   const oldEnv = { ...process.env };
+  process.env.BLOCKCHAIN_ENABLED = "true";
   process.env.BLOCKCHAIN_RPC_URL = "http://rpc.test";
   process.env.BLOCKCHAIN_CHAIN_ID = "31337";
   process.env.BLOCKCHAIN_CONTRACT_ADDRESS = "0x" + "d".repeat(40);
