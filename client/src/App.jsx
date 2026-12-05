@@ -54,6 +54,8 @@ function App() {
   const [legacyDemoAccount, setLegacyDemoAccount] = useState(null);
   const [legacyDemoReferences, setLegacyDemoReferences] = useState(null);
   const [legacyDemoLoading, setLegacyDemoLoading] = useState(false);
+  const [blockchainGovernance, setBlockchainGovernance] = useState({ rootUserId: null, permissions: [], delegations: [] });
+  const [governanceLoading, setGovernanceLoading] = useState(false);
 
   const [showForm, setShowForm] = useState(false);
   const [showMarketplace, setShowMarketplace] = useState(true);
@@ -267,6 +269,60 @@ function App() {
     }
   };
 
+  const fetchBlockchainGovernance = async () => {
+    try {
+      setGovernanceLoading(true);
+      const response = await apiFetch(API_URL + "/master-admin/blockchain/governance");
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Unable to load blockchain governance.");
+      setBlockchainGovernance({
+        rootUserId: data.rootUserId ?? null,
+        permissions: Array.isArray(data.permissions) ? data.permissions : [],
+        delegations: Array.isArray(data.delegations) ? data.delegations : []
+      });
+    } catch (error) { alert(error.message); }
+    finally { setGovernanceLoading(false); }
+  };
+
+  const grantBlockchainPermission = async (user, permission) => {
+    try {
+      const response = await apiFetch(API_URL + "/master-admin/blockchain/delegations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: user.id, permission })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Unable to delegate blockchain permission.");
+      await fetchBlockchainGovernance();
+    } catch (error) { alert(error.message); }
+  };
+
+  const revokeBlockchainPermission = async (delegation) => {
+    if (!window.confirm("Revoke this blockchain permission immediately? The account will no longer be authorized for future operations using it.")) return;
+    try {
+      const response = await apiFetch(API_URL + "/master-admin/blockchain/delegations/" + delegation.id, { method: "DELETE" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Unable to revoke permission.");
+      await fetchBlockchainGovernance();
+    } catch (error) { alert(error.message); }
+  };
+
+  const changeAccountRole = async (user, role) => {
+    const labels = { user: "standard user", reviewer: "reviewer", admin: "administrator" };
+    if (!window.confirm("Change " + user.username + "'s role to " + labels[role] + "? Any blockchain permissions that no longer fit will be revoked.")) return;
+    try {
+      const response = await apiFetch(API_URL + "/admin/users/" + user.id + "/role", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Unable to update account role.");
+      await Promise.all([fetchManagedUsers(), fetchBlockchainGovernance()]);
+      alert(data.message);
+    } catch (error) { alert(error.message); }
+  };
+
   const fetchAdminPortfolio = async () => {
     try {
       setAdminPortfolioLoading(true);
@@ -390,7 +446,7 @@ function App() {
   }, [currentUser?.id, currentUser?.role]);
 
   useEffect(() => {
-    if (currentUser?.role === "master_admin" && currentPage === "accounts") { fetchDatabaseOverview(); fetchLegacyDemoAccount(); }
+    if (currentUser?.role === "master_admin" && currentPage === "accounts") { fetchDatabaseOverview(); fetchLegacyDemoAccount(); fetchBlockchainGovernance(); }
   }, [currentUser?.id, currentUser?.role, currentPage]);
 
   useEffect(() => {
@@ -960,10 +1016,16 @@ function App() {
                   <div className="admin-user-row" key={user.id}>
                     <div><strong>{user.username}</strong><small>{user.email}</small></div>
                     <span className={`role-badge role-${user.role}`}>{user.role.replace("_", " ")}</span>
-                    {user.role === "master_admin" ? <span className="master-admin-label">Protected master account</span> : (
-                      <button type="button" onClick={() => changeUserRole(user, user.role === "admin" ? "user" : "admin")}>
-                        {user.role === "admin" ? "Remove Adminship" : "Make Admin"}
-                      </button>
+                    {user.id === blockchainGovernance.rootUserId || user.role === "master_admin" ? (
+                      <span className="master-admin-label">Protected Master Admin root</span>
+                    ) : (
+                      <div className="project-actions">
+                        <select aria-label={"Role for " + user.username} value={user.role} onChange={(event) => changeAccountRole(user, event.target.value)}>
+                          <option value="user">User</option>
+                          <option value="reviewer">Reviewer</option>
+                          <option value="admin">Admin</option>
+                        </select>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -973,6 +1035,59 @@ function App() {
           </section>
         )}
 
+
+        {currentPage === "accounts" && isMasterAdmin && (
+          <section className="project-section database-control-section">
+            <div className="section-header">
+              <div><h2>Blockchain Governance</h2><p className="section-note">Master Admin is the root authority. Admins and Reviewers receive only individually delegated permissions.</p></div>
+              <button type="button" onClick={fetchBlockchainGovernance} disabled={governanceLoading}>{governanceLoading ? "Refreshing..." : "Refresh Governance"}</button>
+            </div>
+            <div className="database-warning">
+              <strong>Root authority protected</strong>
+              <p>Root account ID: {blockchainGovernance.rootUserId ?? "Not established yet"}. Only this Master Admin can grant or revoke operational blockchain permissions. No delegated permission can administer roles or change the root account.</p>
+              <p>Revocation blocks future application-authorized operations. It cannot reverse a transaction already broadcast or confirmed on a public blockchain.</p>
+            </div>
+            <h3>Delegated permissions</h3>
+            {governanceLoading ? <p>Loading governance records...</p> : blockchainGovernance.delegations.length === 0 ? (
+              <div className="empty">No blockchain permissions have been delegated.</div>
+            ) : (
+              <div className="project-list">
+                {blockchainGovernance.delegations.map((delegation) => (
+                  <article className="project-card" key={delegation.id}>
+                    <div className="project-info">
+                      <h3>{delegation.username} <span className={`role-badge role-${delegation.role}`}>{delegation.role}</span></h3>
+                      <p><strong>Permission:</strong> {delegation.permission.replaceAll("_", " ")}</p>
+                      <p><strong>Granted by:</strong> {delegation.grantedByName} | <strong>Granted:</strong> {delegation.grantedAt}</p>
+                      {delegation.revokedAt && <p><strong>Revoked:</strong> {delegation.revokedAt}</p>}
+                    </div>
+                    {!delegation.revokedAt && <button type="button" className="delete-btn" onClick={() => revokeBlockchainPermission(delegation)}>Revoke immediately</button>}
+                  </article>
+                ))}
+              </div>
+            )}
+            <h3>Grant a permission</h3>
+            <div className="project-list">
+              {managedUsers.filter(user => ["admin", "reviewer"].includes(user.role) && user.id !== blockchainGovernance.rootUserId).map(user => (
+                <article className="project-card" key={user.id}>
+                  <div className="project-info">
+                    <h3>{user.username} <span className={`role-badge role-${user.role}`}>{user.role}</span></h3>
+                    <p>{user.email}</p>
+                    <div className="project-actions">
+                      {blockchainGovernance.permissions.map(permission => {
+                        const active = blockchainGovernance.delegations.some(item => item.userId === user.id && item.permission === permission && !item.revokedAt);
+                        return <button key={permission} type="button" disabled={active || governanceLoading} onClick={() => grantBlockchainPermission(user, permission)}>
+                          {active ? "Granted: " + permission.replaceAll("_", " ") : "Grant: " + permission.replaceAll("_", " ")}
+                        </button>;
+                      })}
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+            <h3>Governance audit history</h3>
+            <p className="section-note">Grant and revocation events are recorded in the protected governance audit table and can be inspected through the Master Admin audit API.</p>
+          </section>
+        )}
 
         {currentPage === "accounts" && isMasterAdmin && (
           <section className="project-section database-control-section">
