@@ -271,7 +271,7 @@ app.post("/api/auth/register", (req, res) => {
     const email = String(req.body.email || "").trim().toLowerCase();
     const password = String(req.body.password || "");
     if (username.length < 2 || username.length > 50) return res.status(400).json({ message: "Name must be between 2 and 50 characters." });
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) return res.status(400).json({ message: "Enter a valid email address." });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ message: "Enter a valid email address." });
     if (password.length < 8 || password.length > 128) return res.status(400).json({ message: "Password must contain between 8 and 128 characters." });
     const salt = crypto.randomBytes(16).toString("hex");
     const passwordHash = crypto.scryptSync(password, salt, 64).toString("hex");
