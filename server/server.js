@@ -259,8 +259,8 @@ app.post("/api/auth/register", (req, res) => {
     const role = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase() === email ? "admin" : "user";
     const createUser = db.transaction(() => {
       const result = db.prepare("INSERT INTO users (username, email, passwordHash, passwordSalt, role) VALUES (?, ?, ?, ?, ?)").run(username, email, passwordHash, salt, role);
-      const count = db.prepare("SELECT COUNT(*) AS count FROM users WHERE email IS NOT NULL").get().count;
-      if (count === 1) db.prepare("UPDATE projects SET ownerId = ? WHERE ownerId IS NULL").run(result.lastInsertRowid);
+      const firstDeveloper = db.prepare("SELECT id FROM users WHERE role = ? ORDER BY id ASC LIMIT 1").get("user");
+      if (firstDeveloper) db.prepare("UPDATE projects SET ownerId = ? WHERE ownerId IS NULL").run(firstDeveloper.id);
       return result.lastInsertRowid;
     });
     const userId = createUser();
