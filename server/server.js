@@ -264,25 +264,27 @@ db.prepare(`
 db.prepare("CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(userId, isRead, id DESC)").run();
 
 
-// Seed demo projects only when the projects table is empty.
-const projectCount = db.prepare("SELECT COUNT(*) AS count FROM projects").get().count;
-if (projectCount === 0) {
-  const insertProject = db.prepare(`
-    INSERT INTO projects
-      (name, type, location, description, carbonReduction, evidence, status,
-       issuedCredits, tokenizedCredits, retiredCredits)
-    VALUES (?, ?, ?, ?, ?, ?, 'Verified', 0, 0, 0)
-  `);
-  insertProject.run(
-    "Nashik Solar Energy Project", "Renewable Energy", "Nashik, Maharashtra",
-    "Solar energy project generating renewable electricity and reducing dependence on fossil-fuel-based power.",
-    100, "Solar generation and environmental impact evidence."
-  );
-  insertProject.run(
-    "Nashik Afforestation Project", "Afforestation", "Nashik, Maharashtra",
-    "Tree plantation project for carbon sequestration.",
-    250, "Tree plantation and carbon sequestration evidence."
-  );
+// Demo data is opt-in. A normal startup, including after a reset, stays empty.
+if (process.env.SEED_DEMO_DATA === "true") {
+  const projectCount = db.prepare("SELECT COUNT(*) AS count FROM projects").get().count;
+  if (projectCount === 0) {
+    const insertProject = db.prepare(`
+      INSERT INTO projects
+        (name, type, location, description, carbonReduction, evidence, status,
+         issuedCredits, tokenizedCredits, retiredCredits)
+      VALUES (?, ?, ?, ?, ?, ?, 'Verified', 0, 0, 0)
+    `);
+    insertProject.run(
+      "Nashik Solar Energy Project", "Renewable Energy", "Nashik, Maharashtra",
+      "Solar energy project generating renewable electricity and reducing dependence on fossil-fuel-based power.",
+      100, "Solar generation and environmental impact evidence."
+    );
+    insertProject.run(
+      "Nashik Afforestation Project", "Afforestation", "Nashik, Maharashtra",
+      "Tree plantation project for carbon sequestration.",
+      250, "Tree plantation and carbon sequestration evidence."
+    );
+  }
 }
 
 // One-time ownership migration for accounts that existed before authentication was added.
