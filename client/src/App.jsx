@@ -310,6 +310,39 @@ function App() {
   };
 
   // =====================================================
+  // RUN PYTHON EVIDENCE SCREENING
+  // =====================================================
+
+  const assessProject = async (id) => {
+    try {
+      setActionId(`assess-${id}`);
+
+      const response = await fetch(`${API_URL}/projects/${id}/assess`, {
+        method: "POST",
+      });
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(data.message || "Evidence screening failed.");
+      }
+
+      await refreshData();
+
+      const result = data.assessment;
+      alert(
+        `Screening result: ${result.assessment_status.replaceAll("_", " ")}\n\n` +
+        result.recommendations.join("\n") +
+        "\n\nThis is a completeness check only. Human review is still required."
+      );
+    } catch (error) {
+      console.error(error);
+      alert(error.message);
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  // =====================================================
   // DELETE PROJECT
   // =====================================================
 
@@ -642,8 +675,8 @@ function App() {
 
           </div>
           <p className="prototype-note">
-            The automated Proof-of-Impact Oracle and blockchain integration are planned features.
-            Current verification, tokenization, purchases, and retirements are simulated in the local database.
+            The Python service performs preliminary evidence-completeness screening only.
+            A qualified human must still review the project. Blockchain integration is planned.
           </p>
 
         </section>
@@ -894,35 +927,61 @@ function App() {
 
                     </div>
 
+                    {project.oracleAssessmentStatus && (
+                      <div className="oracle-result">
+                        <strong>Python screening:</strong>{" "}
+                        <span className={project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" ? "assessment-ready" : "assessment-incomplete"}>
+                          {project.oracleAssessmentStatus.replaceAll("_", " ")}
+                        </span>
+                        {project.oracleAssessedAt && (
+                          <small>
+                            Last screened: {new Date(project.oracleAssessedAt).toLocaleString()}
+                          </small>
+                        )}
+                        <small>
+                          Screening checks submission completeness only, not real-world carbon impact.
+                        </small>
+                      </div>
+                    )}
+
                     {/* =================================================
                         PROJECT ACTIONS
                     ================================================= */}
 
                     <div className="project-actions">
 
-                      {project.status ===
-                        "Pending Verification" && (
+                      {project.status === "Pending Verification" && (
+                        <>
+                          <button
+                            className="screen-btn"
+                            disabled={actionId === `assess-${project.id}`}
+                            onClick={() => assessProject(project.id)}
+                          >
+                            {actionId === `assess-${project.id}`
+                              ? "Screening..."
+                              : project.oracleAssessmentStatus
+                                ? "Run Screening Again"
+                                : "Run Evidence Screening"}
+                          </button>
 
-                        <button
-                          className="verify-btn"
-                          disabled={
-                            actionId ===
-                            `verify-${project.id}`
-                          }
-                          onClick={() =>
-                            performAction(
-                              project.id,
-                              "verify",
-                              "Project verified successfully."
-                            )
-                          }
-                        >
-                          {actionId ===
-                          `verify-${project.id}`
-                            ? "Verifying..."
-                            : "Verify Project"}
-                        </button>
-
+                          {project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && (
+                            <button
+                              className="verify-btn"
+                              disabled={actionId === `verify-${project.id}`}
+                              onClick={() =>
+                                performAction(
+                                  project.id,
+                                  "verify",
+                                  "Human review marked complete. Project is now eligible for simulated credit issuance."
+                                )
+                              }
+                            >
+                              {actionId === `verify-${project.id}`
+                                ? "Approving..."
+                                : "Approve after Human Review"}
+                            </button>
+                          )}
+                        </>
                       )}
 
                       {project.status ===
