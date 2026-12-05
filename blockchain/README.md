@@ -8,7 +8,7 @@ This module introduces the first real on-chain component: an ERC-1155 carbon-cre
 - Issuance restricted to the delegated `ISSUER_ROLE`.
 - Standard ERC-1155 wallet-to-wallet transfers.
 - Holder-initiated retirement by burning credits.
-- Optional delegated retirement, requiring explicit holder operator approval.
+- Delegated marketplace transfers and delegated retirement, both requiring explicit holder operator approval.
 - Single immutable Master Admin root.
 - Master Admin-only delegation and immediate revocation of operational roles.
 - Master Admin emergency pause/unpause for issuance, transfers, and retirement.
@@ -26,7 +26,7 @@ The Master Admin may delegate these operational roles:
 | `ADMIN_ROLE` | Platform operational administration |
 | `REVIEWER_ROLE` | Review/verification workflow |
 | `ISSUER_ROLE` | Mint approved project credits |
-| `MARKET_OPERATOR_ROLE` | Future escrow/market operations |
+| `MARKET_OPERATOR_ROLE` | Transfer credits for a holder after explicit ERC-1155 operator approval |
 | `RETIREMENT_OPERATOR_ROLE` | Burn on behalf of holders who explicitly approve the operator |
 
 Revocation is effective immediately for subsequent transactions. It cannot reverse transactions already confirmed on-chain.
@@ -35,7 +35,7 @@ Revocation is effective immediately for subsequent transactions. It cannot rever
 
 - Transfers are actual ERC-1155 transfers. This contract does not yet implement paid marketplace escrow or settlement.
 - Retirement is an on-chain burn. A wallet can retire its own credits. A delegated retirement operator needs explicit ERC-1155 operator approval from the holder.
-- The Express/SQLite application has not yet been wired to this contract in this milestone.
+- The Express/SQLite backend has a read-only RPC adapter, wallet verification, transaction-intent routes and event-based reconciliation. The React UI can connect an injected EVM wallet, delegate roles and submit pending operations.
 - No contract has been deployed. No RPC, private key, wallet, or chain is configured.
 - The contract does not certify environmental impact or establish that credits meet an external carbon standard.
 - ERC-1155 token IDs must be mapped to CarbonChain project records by the backend integration. The current prototype uses whole credit units.
@@ -73,4 +73,4 @@ Copy `.env.example` to `.env` only when preparing a testnet deployment. Never co
 2. Persist transaction intents and transaction hashes separately from simulated trade rows.
 3. Reconcile ERC-1155 transfer/burn events before marking marketplace trades or retirements complete.
 4. Add an explicit purchase escrow/payment design before claiming paid on-chain marketplace settlement.
-5. Add UI wallet connection and transaction status only after the backend adapter is tested.
+5. Run the backend and frontend test suites, then complete a full local-chain integration test.
