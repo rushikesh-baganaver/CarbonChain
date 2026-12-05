@@ -1996,7 +1996,7 @@ function App() {
 
                       <div className="project-actions">
 
-                        <button className="tokenize-btn" disabled={actionId === "buy-" + item.tokenId} onClick={() => handleBuyCredits(item.tokenId,item.availableCredits)}>Buy Credits</button>
+                        <button className="tokenize-btn" disabled={actionId === "buy-" + item.tokenId} onClick={() => handleBuyCredits(item.tokenId,item.availableCredits)}>{blockchainStatus?.enabled ? "Request On-chain Transfer" : "Buy Credits"}</button>
                         {isStaff && <button className="edit-btn" disabled={actionId === "price-" + item.tokenId} onClick={() => updateCreditPrice(item)}>Change Credit Price</button>}
                         {["admin", "master_admin"].includes(currentUser.role) && <button className="delete-btn" disabled={actionId === "delete-" + item.projectId} onClick={() => handleDelete({id:item.projectId,name:item.name})}>Delete / Cancel Project</button>}
 
@@ -2406,15 +2406,10 @@ function App() {
                         </span>
 
                         <span>
-                          Total: ₹
-                          <strong>
-                            {Number(
-                              trade.totalAmount
-                            ).toLocaleString(
-                              "en-IN"
-                            )}
-                          </strong>
+                          {trade.paymentStatus === "NOT_SETTLED" ? "Payment recorded:" : "Total:"} ₹
+                          <strong>{Number(trade.totalAmount || 0).toLocaleString("en-IN")}</strong>
                         </span>
+                        {trade.paymentStatus === "NOT_SETTLED" && <span>Indicative value: ₹{Number(trade.estimatedValue || 0).toLocaleString("en-IN")} · Payment not processed</span>}
 
                         <span>
                           {new Date(
