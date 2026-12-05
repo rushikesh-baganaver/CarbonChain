@@ -1660,7 +1660,7 @@ function App() {
 
                     <div className="project-actions">
 
-                      {project.status === "Pending Verification" && isStaff && !project.blockchainRegistrationTx && (
+                      {project.status === "Pending Verification" && isStaff && (!project.blockchainRegistrationTx || project.blockchainRegistrationStatus === "FAILED") && (
                         <button className="screen-btn" disabled={actionId === `chain-register-${project.id}`} onClick={() => registerProjectOnChain(project)}>
                           {actionId === `chain-register-${project.id}` ? "Waiting for MetaMask..." : "Register on Blockchain"}
                         </button>
