@@ -27,7 +27,8 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
     ["retirement_requests","onchainReference","TEXT"],["retirement_requests","retirementTxHash","TEXT"],
     ["retirement_requests","retirementChainId","INTEGER"],["retirement_requests","retirementBlockNumber","INTEGER"],
     ["retirements","onchainReference","TEXT"],["retirements","txHash","TEXT"],["retirements","chainId","INTEGER"],
-    ["retirements","blockNumber","INTEGER"],["retirements","logIndex","INTEGER"],["retirements","contractAddress","TEXT"]
+    ["retirements","blockNumber","INTEGER"],["retirements","logIndex","INTEGER"],["retirements","contractAddress","TEXT"],
+    ["trades","paymentStatus","TEXT"],["trades","estimatedValue","REAL"],["trades","txHash","TEXT"],["trades","chainId","INTEGER"]
   ]) addColumn(table,column,definition);
 
   const walletFor = (userId) => db.prepare("SELECT * FROM blockchain_wallets WHERE userId=? ORDER BY verifiedAt DESC LIMIT 1").get(userId) || null;
@@ -296,12 +297,12 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
           db.prepare("UPDATE portfolio SET creditsOwned=creditsOwned-? WHERE id=?").run(op.quantity,seller.id);
           db.prepare("DELETE FROM portfolio WHERE id=? AND creditsOwned<=0").run(seller.id);
           const buyer=db.prepare("SELECT * FROM portfolio WHERE userId=? AND tokenId=?").get(p.buyerId,op.tokenId);
-          if(buyer)db.prepare("UPDATE portfolio SET creditsOwned=creditsOwned+?,totalSpent=totalSpent+? WHERE id=?").run(op.quantity,total,buyer.id);
+          if(buyer)db.prepare("UPDATE portfolio SET creditsOwned=creditsOwned+? WHERE id=?").run(op.quantity,buyer.id);
           else db.prepare("INSERT INTO portfolio (userId,tokenId,creditsOwned,totalSpent) VALUES (?,?,?,?)").run(p.buyerId,op.tokenId,op.quantity,total);
           const avail=db.prepare("UPDATE carbon_credits SET availableCredits=availableCredits-? WHERE tokenId=? AND availableCredits>=?").run(op.quantity,op.tokenId,op.quantity);
           if(avail.changes!==1)throw new Error("Marketplace availability changed before reconciliation.");
-          db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,type) VALUES (?,?,?,?,?,'SELL')").run(p.sellerId,op.tokenId,op.quantity,p.price,total);
-          db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,type) VALUES (?,?,?,?,?,'BUY')").run(p.buyerId,op.tokenId,op.quantity,p.price,total);updateOp(ev);
+          db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,estimatedValue,type,paymentStatus,txHash,chainId) VALUES (?,?,?,?,0,?,'SELL','NOT_SETTLED',?,?)").run(p.sellerId,op.tokenId,op.quantity,p.price,total,txHash,verified.chainId);
+          db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,estimatedValue,type,paymentStatus,txHash,chainId) VALUES (?,?,?,?,0,?,'BUY','NOT_SETTLED',?,?)").run(p.buyerId,op.tokenId,op.quantity,p.price,total,txHash,verified.chainId);updateOp(ev);
         }else if(op.operationType==="RETIREMENT"){
           const ev=event(verified,"CreditsRetired",a=>a.holder.toLowerCase()===p.holderAddress.toLowerCase()&&a.tokenId===BigInt(p.onchainTokenId)&&a.amount===BigInt(op.quantity)&&a.reference.toLowerCase()===p.onchainReference.toLowerCase()&&a.retiredBy.toLowerCase()===op.walletAddress.toLowerCase());
           if(!ev)throw new Error("Expected CreditsRetired event not found.");
