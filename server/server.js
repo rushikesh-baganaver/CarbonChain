@@ -555,7 +555,7 @@ app.post("/api/master-admin/blockchain/role-sync/submitted", requireAuth, requir
       ? transitionTransaction(db, intent.transaction.id, "SUBMITTED", { transactionHash: verified.transactionHash })
       : intent.transaction;
     db.prepare("INSERT INTO blockchain_governance_audit (actorId,targetUserId,action,permission,detailsJson) VALUES (?,?,?,?,?)")
-      .run(req.user.id, db.prepare("SELECT id FROM wallet_accounts WHERE lower(walletAddress) = ?").get(verified.toAddress.toLowerCase())?.id || null,
+      .run(req.user.id, db.prepare("SELECT userId FROM wallet_accounts WHERE lower(walletAddress) = ?").get(verified.toAddress.toLowerCase())?.userId || null,
         "CONTRACT_ROLE_TRANSACTION_SUBMITTED", verified.permission,
         JSON.stringify({ action: verified.operation, transactionHash: verified.transactionHash, transactionId: transaction.id }));
     return res.status(201).json({ message: "MetaMask transaction verified and added to the transaction ledger.", transaction });
