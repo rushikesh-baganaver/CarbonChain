@@ -53,6 +53,17 @@ async function prepareContractRoleChange(db, { actorId, targetUserId, permission
   if (!delegation) throw new Error("Create the corresponding application permission delegation before synchronizing an on-chain role.");
   if (normalizedAction === "GRANT" && delegation.revokedAt) throw new Error("The application permission is revoked. Restore its delegation before granting the on-chain role.");
   if (normalizedAction === "REVOKE" && !delegation.revokedAt) throw new Error("Revoke the application permission first, then prepare the matching on-chain role revocation.");
+  // The contract's VERIFIER_ROLE covers both verification and project deactivation.
+  // Require both application delegations to agree so a narrow app permission cannot
+  // accidentally grant the broader combined on-chain capability.
+  if (roleName === "VERIFIER_ROLE") {
+    const verifierPermissions = db.prepare("SELECT permission, revokedAt FROM blockchain_role_delegations WHERE userId = ? AND permission IN ('PROJECT_VERIFY','PROJECT_DEACTIVATE')").all(Number(target.id));
+    const states = new Map(verifierPermissions.map(item => [item.permission, Boolean(item.revokedAt)]));
+    const bothRevoked = states.get("PROJECT_VERIFY") === true && states.get("PROJECT_DEACTIVATE") === true;
+    const bothActive = states.get("PROJECT_VERIFY") === false && states.get("PROJECT_DEACTIVATE") === false;
+    if (normalizedAction === "GRANT" && !bothActive) throw new Error("The Solidity VERIFIER_ROLE covers both verification and deactivation. Grant both application permissions before granting this on-chain role.");
+    if (normalizedAction === "REVOKE" && !bothRevoked) throw new Error("Revoke both PROJECT_VERIFY and PROJECT_DEACTIVATE application permissions before revoking the shared Solidity VERIFIER_ROLE.");
+  }
 
   const rpcUrl = String(process.env.BLOCKCHAIN_RPC_URL || "").trim();
   const contractAddress = String(process.env.BLOCKCHAIN_CONTRACT_ADDRESS || "").trim();
@@ -143,7 +154,7 @@ async function verifySubmittedRoleTransaction(db, { actorId, transactionHash }, 
     projectId: null,
     chainId,
     fromAddress: from,
-    toAddress: targetAddress,
+    toAddress: contractAddress,
     payloadHash,
     idempotencyKey: "contract-role-" + hash.toLowerCase(),
     createdBy: Number(actorId)
