@@ -62,6 +62,8 @@ function App() {
   const [blockchainStatus, setBlockchainStatus] = useState(null);
   const [walletGovernanceAudit, setWalletGovernanceAudit] = useState([]);
   const [masterAdminWallet, setMasterAdminWallet] = useState(null);
+  const [reconciliationSummary, setReconciliationSummary] = useState(null);
+  const [reconciliationLoading, setReconciliationLoading] = useState(false);
 
   const [showForm, setShowForm] = useState(false);
   const [showMarketplace, setShowMarketplace] = useState(true);
@@ -307,6 +309,25 @@ function App() {
       if (walletResponse.ok) setMasterAdminWallet(walletData.masterAdminWallet || null);
     } catch (error) { alert(error.message); }
     finally { setGovernanceLoading(false); }
+  };
+
+  const reconcileBlockchainTransactions = async () => {
+    setReconciliationLoading(true);
+    try {
+      const response = await apiFetch(API_URL + "/master-admin/blockchain/reconcile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({})
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Blockchain receipt reconciliation failed.");
+      setReconciliationSummary(data.summary || null);
+      await fetchBlockchainGovernance();
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      setReconciliationLoading(false);
+    }
   };
 
   const grantBlockchainPermission = async (user, permission) => {
@@ -1124,6 +1145,13 @@ function App() {
             </div>
             <p className="section-note">{blockchainStatus?.message || "Blockchain status has not been checked."}</p>
             <h3>On-chain transaction monitor</h3>
+            <div className="database-warning">
+              <p>Receipt reconciliation is read-only. It checks submitted transaction hashes against the configured RPC and updates local status only after the required on-chain confirmations.</p>
+              <button type="button" onClick={reconcileBlockchainTransactions} disabled={reconciliationLoading || !blockchainStatus?.connected}>
+                {reconciliationLoading ? "Checking receipts..." : "Reconcile submitted transactions"}
+              </button>
+              {reconciliationSummary && <p><strong>Last check:</strong> {reconciliationSummary.checked} checked, {reconciliationSummary.pending} pending, {reconciliationSummary.awaitingConfirmations} awaiting confirmations, {reconciliationSummary.confirmed} confirmed, {reconciliationSummary.failed} failed, {reconciliationSummary.skipped} skipped.</p>}
+            </div>
             {blockchainTransactions.length === 0 ? <div className="empty">No blockchain transaction records yet.</div> : (
               <div className="project-list">
                 {blockchainTransactions.map(tx => (
