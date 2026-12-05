@@ -76,9 +76,10 @@ function WalletConnection() {
       const challenge = await challengeResponse.json().catch(() => ({}));
       if (!challengeResponse.ok) throw new Error(challenge.message || "Unable to create wallet verification challenge.");
 
+      const messageHex = "0x" + Array.from(new TextEncoder().encode(challenge.message), byte => byte.toString(16).padStart(2, "0")).join("");
       const signature = await window.ethereum.request({
         method: "personal_sign",
-        params: [challenge.message, address]
+        params: [messageHex, address]
       });
       const verifyResponse = await apiFetch(API_URL + "/wallet/verify", {
         method: "POST",
