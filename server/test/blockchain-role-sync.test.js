@@ -73,6 +73,7 @@ test("rejects a role transaction not sent by the protected root wallet", async (
   db.prepare("INSERT INTO master_admin_guard VALUES (1, 1)").run();
   db.prepare("INSERT INTO master_admin_wallet_guard VALUES (1, 1, ?)").run("0x" + "c".repeat(40));
   const oldEnv = { ...process.env };
+  process.env.BLOCKCHAIN_ENABLED = "true";
   process.env.BLOCKCHAIN_RPC_URL = "http://rpc.test";
   process.env.BLOCKCHAIN_CHAIN_ID = "31337";
   process.env.BLOCKCHAIN_CONTRACT_ADDRESS = "0x" + "d".repeat(40);
