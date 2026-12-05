@@ -1692,7 +1692,7 @@ function App() {
                               disabled={actionId === `chain-verification-${project.id}`}
                               onClick={() => verifyProjectOnChain(project)}
                             >
-                              {actionId === `verify-${project.id}`
+                              {actionId === `chain-verification-${project.id}`
                                 ? "Waiting for MetaMask..."
                                 : "Record Verification On-Chain"}
                             </button>
@@ -1706,14 +1706,14 @@ function App() {
                           className="issue-btn"
                           disabled={
                             actionId ===
-                            `issue-${project.id}`
+                            `chain-issuance-${project.id}`
                           }
                           onClick={() => issueProjectCredits(project)}
                         >
                           {actionId ===
-                          `issue-${project.id}`
+                          `chain-issuance-${project.id}`
                             ? "Issuing..."
-                            : "Issue Credits"}
+                            : "Issue Credits On-Chain"}
                         </button>
 
                       )}
