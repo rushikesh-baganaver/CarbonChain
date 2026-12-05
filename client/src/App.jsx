@@ -589,12 +589,7 @@ function App() {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || "Could not prepare role change.");
-      const txHash = await submitBlockchainTransaction(data.transaction);
-      const confirm = await apiFetch(API_URL + "/blockchain/operations/" + data.transaction.operationId + "/confirm", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
-      });
-      const result = await confirm.json().catch(() => ({}));
-      if (!confirm.ok) throw new Error(result.message || "Role transaction sent but not reconciled. " + txHash);
+      const { txHash, result } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
       await fetchBlockchain();
       alert((enabled ? "Permission delegated. " : "Permission revoked. ") + txHash);
     } catch (error) { alert(error.message); }
@@ -610,12 +605,7 @@ function App() {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || "Could not prepare contract control.");
-      const txHash = await submitBlockchainTransaction(data.transaction);
-      const confirm = await apiFetch(API_URL + "/blockchain/operations/" + data.transaction.operationId + "/confirm", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
-      });
-      const result = await confirm.json().catch(() => ({}));
-      if (!confirm.ok) throw new Error(result.message || "Control transaction sent but not reconciled. " + txHash);
+      const { txHash, result } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
       await fetchBlockchain(); alert(result.message);
     } catch (error) { alert(error.message); }
     finally { setBlockchainBusy(false); }
@@ -1063,12 +1053,7 @@ function App() {
       const response = await apiFetch(API_URL + "/blockchain/retirement-operator-intents/" + request.id, { method: "POST" });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || "Could not prepare delegated retirement.");
-      const txHash = await submitBlockchainTransaction(data.transaction);
-      const confirm = await apiFetch(API_URL + "/blockchain/operations/" + data.transaction.operationId + "/confirm", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
-      });
-      const result = await confirm.json().catch(() => ({}));
-      if (!confirm.ok) throw new Error(result.message || "Burn sent but not reconciled. Hash: " + txHash);
+      const { txHash } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
       await Promise.all([refreshData(), fetchBlockchain()]);
       alert("Delegated retirement confirmed. " + txHash);
     } catch (error) { alert(error.message); }
