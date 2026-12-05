@@ -888,6 +888,7 @@ function App() {
     try {
       setActionId(`buy-${tokenId}`);
 
+      if (blockchainStatus?.protectedRecords && !blockchainStatus?.enabled) throw new Error("Blockchain mode is disabled while chain-linked records remain. Re-enable the verified network configuration before trading.");
       if (blockchainStatus?.enabled) {
         const response = await apiFetch(API_URL + "/blockchain/marketplace/transfer-intents", {
           method: "POST", headers: { "Content-Type": "application/json" },
@@ -1881,7 +1882,7 @@ function App() {
 
                       <div className="project-actions">
 
-                        <button className="tokenize-btn" disabled={actionId === "buy-" + item.tokenId} onClick={() => handleBuyCredits(item.tokenId,item.availableCredits)}>{blockchainStatus?.enabled || blockchainStatus?.protectedRecords ? "Request On-chain Transfer" : "Buy Credits"}</button>
+                        <button className="tokenize-btn" disabled={actionId === "buy-" + item.tokenId} onClick={() => handleBuyCredits(item.tokenId,item.availableCredits)}>{blockchainStatus?.enabled ? "Request On-chain Transfer" : blockchainStatus?.protectedRecords ? "Blockchain unavailable" : "Buy Credits"}</button>
                         {isStaff && <button className="edit-btn" disabled={actionId === "price-" + item.tokenId} onClick={() => updateCreditPrice(item)}>Change Credit Price</button>}
                         {["admin", "master_admin"].includes(currentUser.role) && <button className="delete-btn" disabled={actionId === "delete-" + item.projectId} onClick={() => handleDelete({id:item.projectId,name:item.name})}>Delete / Cancel Project</button>}
 
