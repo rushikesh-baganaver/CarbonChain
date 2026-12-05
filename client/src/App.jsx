@@ -707,6 +707,27 @@ function App() {
     if (input === null) return;
     const pricePerCredit = Number(input);
     if (!Number.isFinite(pricePerCredit) || pricePerCredit <= 0) return alert("Enter a valid price greater than zero.");
+    if (blockchainStatus?.enabled) {
+      try {
+        setActionId("tokenize-" + project.id);
+        const response = await apiFetch(API_URL + "/blockchain/issuance-intents", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ projectId: project.id, pricePerCredit }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || "Could not prepare blockchain issuance.");
+        const txHash = await submitBlockchainTransaction(data.transaction);
+        const confirmResponse = await apiFetch(API_URL + "/blockchain/operations/" + data.transaction.operationId + "/confirm", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
+        });
+        const confirmed = await confirmResponse.json().catch(() => ({}));
+        if (!confirmResponse.ok) throw new Error(confirmed.message || "Issuance was sent but not reconciled. Transaction: " + txHash);
+        await Promise.all([refreshData(), fetchBlockchain()]);
+        alert("On-chain issuance confirmed. " + txHash);
+      } catch (error) { alert(error.message); }
+      finally { setActionId(null); }
+      return;
+    }
     await performAction(project.id, "tokenize", "Credits tokenized and listed at the admin-set price.", { pricePerCredit });
   };
 
@@ -834,35 +855,25 @@ function App() {
     try {
       setActionId(`buy-${tokenId}`);
 
-      const response = await apiFetch(
-        `${API_URL}/marketplace/buy`,
-        {
-          method: "POST",
-
-          headers: {
-            "Content-Type": "application/json",
-          },
-
-          body: JSON.stringify({
-              tokenId,
-            credits: quantity,
-          }),
-        }
-      );
-
-      const data = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(
-          data.message || "Failed to purchase credits"
-        );
+      if (blockchainStatus?.enabled) {
+        const response = await apiFetch(API_URL + "/blockchain/marketplace/transfer-intents", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tokenId, credits: quantity }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || "Could not request an on-chain transfer.");
+        await fetchBlockchain();
+        alert("Transfer request created. The seller must open the Blockchain page and sign operation #" + data.transaction.operationId + ". Payment is not processed by this prototype.");
+        return;
       }
-
+      const response = await apiFetch(`${API_URL}/marketplace/buy`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tokenId, credits: quantity }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Failed to purchase credits");
       await refreshData();
-
-      alert(
-        `Purchase successful!\n\nCredits purchased: ${data.creditsPurchased} tCO₂e\nTotal amount: ₹${data.totalAmount}`
-      );
+      alert(`Purchase successful!\n\nCredits purchased: ${data.creditsPurchased} tCO₂e\nTotal amount: ₹${data.totalAmount}`);
     } catch (error) {
       console.error(error);
       alert(error.message);
