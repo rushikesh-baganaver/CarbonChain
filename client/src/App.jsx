@@ -1210,7 +1210,7 @@ function App() {
             <div className="section-header"><h3>Transactions awaiting your wallet</h3><button type="button" onClick={fetchBlockchain} disabled={blockchainBusy}>Refresh</button></div>
             {blockchainOperations.length === 0 ? <p>No pending blockchain operations for this account.</p> : (
               <div className="table-wrap"><table><thead><tr><th>Operation</th><th>ID</th><th>Wallet that must sign</th><th>Action</th></tr></thead><tbody>
-                {blockchainOperations.map(op=><tr key={op.id}><td>{op.operationType.replaceAll("_"," ")}</td><td>#{op.id}</td><td><code>{op.transaction?.from}</code></td><td><button type="button" onClick={()=>executeBlockchainOperation(op.id)} disabled={blockchainBusy}>Review & sign</button></td></tr>)}
+                {blockchainOperations.map(op=><tr key={op.id}><td>{op.operationType.replaceAll("_"," ")}</td><td>#{op.id}</td><td><code>{op.transaction?.from}</code></td><td><button type="button" onClick={()=>executeBlockchainOperation(op.id)} disabled={blockchainBusy}>{op.txHash ? "Confirm submitted" : "Review & sign"}</button></td></tr>)}
               </tbody></table></div>
             )}
             {isMasterAdmin && (
