@@ -452,6 +452,7 @@ app.put("/api/projects/:id", requireAuth, (req, res) => {
     const isStaff = ["reviewer", "admin", "master_admin"].includes(req.user.role);
     const project = isStaff ? db.prepare("SELECT * FROM projects WHERE id = ?").get(id) : getOwnedProject(id, req.user.id);
     if (!project) return res.status(404).json({ message: "Project not found." });
+    if (project.status === "Cancelled") return res.status(409).json({ message: "Cancelled projects are read-only." });
     if (!isStaff && project.status !== "Pending Verification") return res.status(403).json({ message: "Users can only edit their own projects while pending verification." });
     const { name, type, location, description, carbonReduction, evidence } = req.body;
     for (const [field, value] of Object.entries({ name, type, location, description, evidence })) {
@@ -1052,6 +1053,19 @@ app.patch("/api/notifications/:id/read", requireAuth, (req,res) => {
   const result=db.prepare("UPDATE notifications SET isRead=1 WHERE id=? AND userId=?").run(id,req.user.id);
   if(!result.changes) return res.status(404).json({message:"Notification not found."});
   return res.json({message:"Notification marked as read."});
+});
+
+app.get("/api/admin/project-cancellations", requireAuth, requireRole("admin","master_admin"), (req,res) => {
+  try {
+    const records=db.prepare(`
+      SELECT a.*,p.name AS projectName,u.username AS cancelledByUsername
+      FROM project_cancellation_audit a
+      JOIN projects p ON p.id=a.projectId
+      JOIN users u ON u.id=a.cancelledBy
+      ORDER BY a.id DESC
+    `).all();
+    return res.json({cancellations:records});
+  } catch(error) { return errorResponse(res,error,"Failed to load project cancellation audit."); }
 });
 
 // NOTE: The unsafe project-wide retirement endpoint has deliberately been removed.
