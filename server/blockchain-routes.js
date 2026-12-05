@@ -119,6 +119,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       const id=Number(req.body.projectId),project=db.prepare("SELECT * FROM projects WHERE id=?").get(id);
       if(!project)return res.status(404).json({message:"Project not found."});
       if(project.status!=="Issued"||Number(project.tokenizedCredits)>0)return res.status(409).json({message:"Project must be issued and not already tokenized."});
+      if(db.prepare("SELECT id FROM blockchain_operations WHERE operationType='ISSUANCE' AND projectId=? AND status IN ('PENDING','SUBMITTED')").get(id))return res.status(409).json({message:"An issuance transaction is already pending for this project."});
       const credits=positiveInteger(project.issuedCredits,"Issued quantity"),price=Number(req.body.pricePerCredit);
       if(!Number.isFinite(price)||price<=0)return res.status(400).json({message:"A valid marketplace price is required."});
       const issuer=walletFor(req.user.id);if(!issuer)throw new Error("Issuer must verify a wallet.");
@@ -223,7 +224,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
   app.get("/api/blockchain/operations",requireAuth,(req,res)=>{
     const wallet=walletFor(req.user.id);
     const rows=db.prepare("SELECT * FROM blockchain_operations WHERE status IN ('PENDING','SUBMITTED') AND (requestedBy=? OR walletAddress=?) ORDER BY id DESC LIMIT 50").all(req.user.id,wallet?.address||"");
-    res.json({operations:rows.map(op=>({id:op.id,operationType:op.operationType,status:op.status,createdAt:op.createdAt,transaction:envelope(op,payloadFor(op).data)}))});
+    res.json({operations:rows.map(op=>({id:op.id,operationType:op.operationType,status:op.status,txHash:op.txHash,createdAt:op.createdAt,transaction:envelope(op,payloadFor(op).data)}))});
   });
 
   app.get("/api/blockchain/operations/:id",requireAuth,(req,res)=>{
@@ -235,6 +236,24 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
     res.json({operation:{id:op.id,type:op.operationType,status:op.status,txHash:op.txHash,payload:p,errorMessage:op.errorMessage,transaction:p.data?envelope(op,p.data):null}});
   });
 
+  app.post("/api/blockchain/operations/:id/submitted",requireAuth,async(req,res)=>{
+    try{
+      const op=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(Number(req.params.id));
+      if(!op)return res.status(404).json({message:"Operation not found."});
+      const p=payloadFor(op),wallet=walletFor(req.user.id);
+      const allowed=op.requestedBy===req.user.id||(wallet&&wallet.address.toLowerCase()===op.walletAddress.toLowerCase())||p.sellerId===req.user.id||req.user.role==="master_admin";
+      if(!allowed)return res.status(403).json({message:"You cannot submit this operation."});
+      const txHash=String(req.body.txHash||"");
+      if(op.status==="SUBMITTED"&&op.txHash===txHash)return res.json({message:"Transaction hash already recorded.",txHash});
+      if(op.status!=="PENDING")return res.status(409).json({message:"Operation is not awaiting transaction submission."});
+      const ready=await chain.assertReady(),tx=await ready.provider.getTransaction(txHash);
+      if(!tx||tx.from.toLowerCase()!==op.walletAddress.toLowerCase()||tx.to?.toLowerCase()!==ready.cfg.contractAddress.toLowerCase())throw new Error("Submitted transaction sender or contract does not match this operation.");
+      if(p.data&&tx.data.toLowerCase()!==p.data.toLowerCase())throw new Error("Submitted transaction calldata does not match the prepared operation.");
+      db.prepare("UPDATE blockchain_operations SET status='SUBMITTED',txHash=?,chainId=?,updatedAt=CURRENT_TIMESTAMP WHERE id=? AND status='PENDING'").run(txHash,ready.chainId,op.id);
+      res.json({message:"Transaction hash recorded. Waiting for chain confirmation.",txHash});
+    }catch(e){res.status(400).json({message:e.message||"Could not record submitted transaction."});}
+  });
+
   app.post("/api/blockchain/operations/:id/confirm",requireAuth,async(req,res)=>{
     try{
       const op=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(Number(req.params.id));
@@ -243,7 +262,9 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       const p=payloadFor(op),wallet=walletFor(req.user.id);
       const allowed=op.requestedBy===req.user.id||(wallet&&wallet.address.toLowerCase()===op.walletAddress.toLowerCase())||p.sellerId===req.user.id||req.user.role==="master_admin";
       if(!allowed)return res.status(403).json({message:"You cannot confirm this operation."});
-      const txHash=String(req.body.txHash||""),verified=await chain.verifyTransactionReceipt(txHash),ready=await chain.assertReady();
+      const txHash=String(req.body.txHash||"");
+      if(op.txHash&&op.txHash!==txHash)throw new Error("Transaction hash differs from the hash previously submitted for this operation.");
+      const verified=await chain.verifyTransactionReceipt(txHash),ready=await chain.assertReady();
       const tx=await ready.provider.getTransaction(txHash);
       if(!tx||tx.from.toLowerCase()!==op.walletAddress.toLowerCase())throw new Error("Transaction sender does not match the authorized wallet.");
       const updateOp=(ev)=>db.prepare("UPDATE blockchain_operations SET status='CONFIRMED',txHash=?,chainId=?,blockNumber=?,logIndex=?,updatedAt=CURRENT_TIMESTAMP WHERE id=?").run(txHash,verified.chainId,verified.receipt.blockNumber,ev.logIndex,op.id);
@@ -293,6 +314,9 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
           const totals=db.prepare("SELECT issuedCredits,retiredCredits FROM projects WHERE id=?").get(request.projectId);
           if(Number(totals.issuedCredits)>0&&Number(totals.retiredCredits)>=Number(totals.issuedCredits))db.prepare("UPDATE projects SET status='Retired' WHERE id=?").run(request.projectId);
           updateOp(ev);
+        }else if(op.operationType==="PLATFORM_CONTROL"){
+          const ev=event(verified,"PlatformPauseChanged",a=>a.paused===(p.action==="pause")&&a.changedBy.toLowerCase()===op.walletAddress.toLowerCase());
+          if(!ev)throw new Error("Expected PlatformPauseChanged event not found.");updateOp(ev);
         }else throw new Error("This operation type is not supported by the confirmation endpoint.");
       })();
       res.json({message:"Receipt verified and database reconciled.",txHash,chainId:verified.chainId,blockNumber:verified.receipt.blockNumber});
