@@ -246,29 +246,51 @@ app.get("/", (req, res) => {
   res.json({ message: "CarbonChain API is running", status: "OK", database: "SQLite connected" });
 });
 
-app.get("/api/users", (req, res) => {
-  try {
-    res.json(db.prepare("SELECT id, username, createdAt FROM users ORDER BY id ASC").all());
-  } catch (error) {
-    return errorResponse(res, error, "Failed to fetch users.");
-  }
-});
-
-app.post("/api/users", (req, res) => {
+app.post("/api/auth/register", (req, res) => {
   try {
     const username = String(req.body.username || "").trim();
-    if (!username) return res.status(400).json({ message: "Username is required." });
-    const result = db.prepare("INSERT INTO users (username) VALUES (?)").run(username);
-    const user = db.prepare("SELECT id, username, createdAt FROM users WHERE id = ?").get(result.lastInsertRowid);
-    return res.status(201).json({ message: "Demo user created successfully.", user });
+    const email = String(req.body.email || "").trim().toLowerCase();
+    const password = String(req.body.password || "");
+    if (username.length < 2 || username.length > 50) return res.status(400).json({ message: "Name must be between 2 and 50 characters." });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ message: "Enter a valid email address." });
+    if (password.length < 8) return res.status(400).json({ message: "Password must contain at least 8 characters." });
+    const salt = crypto.randomBytes(16).toString("hex");
+    const passwordHash = crypto.scryptSync(password, salt, 64).toString("hex");
+    const createUser = db.transaction(() => {
+      const result = db.prepare("INSERT INTO users (username, email, passwordHash, passwordSalt, role) VALUES (?, ?, ?, ?, ?)").run(username, email, passwordHash, salt, "user");
+      const count = db.prepare("SELECT COUNT(*) AS count FROM users WHERE email IS NOT NULL").get().count;
+      if (count === 1) db.prepare("UPDATE projects SET ownerId = ? WHERE ownerId IS NULL").run(result.lastInsertRowid);
+      return result.lastInsertRowid;
+    });
+    const userId = createUser();
+    const user = db.prepare("SELECT id, username, email, role FROM users WHERE id = ?").get(userId);
+    return res.status(201).json({ message: "Account created successfully.", user, token: createSession(userId) });
   } catch (error) {
-    if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
-      return res.status(409).json({ message: "That username already exists." });
-    }
-    return errorResponse(res, error, "Failed to create demo user.");
+    if (error.code === "SQLITE_CONSTRAINT_UNIQUE") return res.status(409).json({ message: "An account with this email already exists." });
+    return errorResponse(res, error, "Failed to create account.");
   }
 });
 
+app.post("/api/auth/login", (req, res) => {
+  try {
+    const email = String(req.body.email || "").trim().toLowerCase();
+    const password = String(req.body.password || "");
+    const user = db.prepare("SELECT * FROM users WHERE email = ?").get(email);
+    if (!user || !user.passwordHash || !user.passwordSalt) return res.status(401).json({ message: "Email or password is incorrect." });
+    const supplied = crypto.scryptSync(password, user.passwordSalt, 64);
+    const stored = Buffer.from(user.passwordHash, "hex");
+    if (stored.length !== supplied.length || !crypto.timingSafeEqual(stored, supplied)) return res.status(401).json({ message: "Email or password is incorrect." });
+    return res.json({ message: "Login successful.", user: { id: user.id, username: user.username, email: user.email, role: user.role }, token: createSession(user.id) });
+  } catch (error) {
+    return errorResponse(res, error, "Failed to log in.");
+  }
+});
+
+app.get("/api/auth/me", requireAuth, (req, res) => res.json({ user: req.user }));
+app.post("/api/auth/logout", requireAuth, (req, res) => {
+  db.prepare("DELETE FROM sessions WHERE id = ?").run(req.sessionId);
+  return res.json({ message: "Logged out successfully." });
+});
 // ======================================================
 // PROJECTS AND DASHBOARD
 // ======================================================
