@@ -2,7 +2,7 @@ name: CarbonChain CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/onchain-marketplace-retirement]
   pull_request:
     branches: [main]
 
