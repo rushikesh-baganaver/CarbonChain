@@ -1152,7 +1152,9 @@ app.delete("/api/master-admin/database/legacy-demo",requireAuth,requireRole("mas
   if(String(req.body.confirmation||"")!=="REMOVE DEMO BUYER")return res.status(400).json({message:"Confirmation phrase does not match."});
   const account=getLegacyDemoBuyer();if(!account)return res.status(404).json({message:"Legacy Demo Buyer account was not found."});
   if(account.id===req.user.id)return res.status(403).json({message:"The active Master Admin account cannot be removed."});
-  const refs=getLegacyDemoReferences(account.id);fs.mkdirSync(DATABASE_BACKUP_DIR,{recursive:true});
+  const refs=getLegacyDemoReferences(account.id);
+  if(blockchain.config().enabled||refs.blockchain_wallets>0||refs.blockchain_operations>0)return res.status(409).json({message:"Legacy Demo Buyer removal is blocked while blockchain mode is active or the account has wallet/chain-operation records."});
+  fs.mkdirSync(DATABASE_BACKUP_DIR,{recursive:true});
   const backupFile="carbonchain-before-demo-account-removal-"+new Date().toISOString().replace(/[:.]/g,"-")+".db";
   await db.backup(path.join(DATABASE_BACKUP_DIR,backupFile));
   db.transaction(()=>{
