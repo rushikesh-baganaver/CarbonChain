@@ -68,7 +68,7 @@ function createTransactionIntent(db, input) {
   const fromAddress = validOptionalAddress(input.fromAddress, "fromAddress");
   const toAddress = validOptionalAddress(input.toAddress, "toAddress");
   const amount = input.amount == null ? null : String(input.amount).trim();
-  if (AMOUNT_OPERATIONS.has(operation) && (!amount || !/^[1-9]\\d*$/.test(amount))) {
+  if (AMOUNT_OPERATIONS.has(operation) && (!amount || !/^[1-9]\d*$/.test(amount))) {
     throw new TypeError("Credit operations require a positive whole-number amount.");
   }
   if (input.createdBy != null && (!Number.isSafeInteger(Number(input.createdBy)) || Number(input.createdBy) <= 0)) {
