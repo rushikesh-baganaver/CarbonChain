@@ -744,7 +744,7 @@ app.get("/api/marketplace", (req, res) => {
 
 app.post("/api/marketplace/buy", requireAuth, (req, res) => {
   try {
-    if (blockchain.config().enabled) return res.status(409).json({ message: "Database-only purchases are disabled while blockchain mode is active. Use POST /api/blockchain/marketplace/transfer-intents. Payment is not processed by this prototype." });
+    if (blockchain.config().enabled || hasOnchainRecords()) return res.status(409).json({ message: "Database-only purchases are disabled while blockchain-linked records exist. Re-enable the verified chain configuration and use the wallet transfer workflow." });
     const user = req.user;
     const { tokenId } = req.body;
     const quantity = validPositiveNumber(req.body.credits);
