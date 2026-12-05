@@ -109,6 +109,15 @@ describe("CarbonCreditToken", function () {
       .to.be.revertedWithCustomError(token, "ProjectNotVerified");
   });
 
+  it("prevents replacing a project's first on-chain verification record", async function () {
+    const { token, registrar, verifier } = await deployFixture();
+    await token.connect(registrar).registerProject(projectRef, metadataURI);
+    await token.connect(verifier).recordProjectVerification(projectRef, verificationHash);
+    await expect(token.connect(verifier).recordProjectVerification(projectRef, ethers.id("SECOND-VERIFICATION")))
+      .to.be.revertedWithCustomError(token, "ProjectAlreadyVerified");
+    expect((await token.getProject(projectRef)).verificationHash).to.equal(verificationHash);
+  });
+
   it("issues only verified credits and prevents replayed issuance references", async function () {
     const { token, registrar, verifier, issuer, seller } = await deployFixture();
     await token.connect(registrar).registerProject(projectRef, metadataURI);
