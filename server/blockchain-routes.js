@@ -1,0 +1,203 @@
+const crypto = require("crypto");
+const chain = require("./blockchain");
+
+function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
+  const addColumn = (table, column, definition) => {
+    const columns = db.prepare("PRAGMA table_info(" + table + ")").all();
+    if (!columns.some((c) => c.name === column)) db.prepare("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition).run();
+  };
+  db.prepare(`CREATE TABLE IF NOT EXISTS blockchain_wallet_challenges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,userId INTEGER NOT NULL,walletAddress TEXT NOT NULL,
+    message TEXT NOT NULL,expiresAt TEXT NOT NULL,usedAt TEXT,createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(userId) REFERENCES users(id) ON DELETE CASCADE)`).run();
+  db.prepare(`CREATE TABLE IF NOT EXISTS blockchain_wallets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,userId INTEGER NOT NULL,address TEXT NOT NULL UNIQUE,
+    verifiedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(userId) REFERENCES users(id) ON DELETE CASCADE)`).run();
+  db.prepare(`CREATE TABLE IF NOT EXISTS blockchain_operations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,operationType TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'PENDING',
+    requestedBy INTEGER NOT NULL,walletAddress TEXT NOT NULL,projectId INTEGER,tokenId TEXT,quantity REAL,
+    txHash TEXT UNIQUE,chainId INTEGER,blockNumber INTEGER,logIndex INTEGER,payloadJson TEXT NOT NULL,
+    errorMessage TEXT,createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updatedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(requestedBy) REFERENCES users(id))`).run();
+  for (const [table,column,definition] of [
+    ["carbon_credits","onchainTokenId","TEXT"],["carbon_credits","chainId","INTEGER"],
+    ["carbon_credits","contractAddress","TEXT"],["carbon_credits","issuanceTxHash","TEXT"],
+    ["retirement_requests","blockchainStatus","TEXT"],["retirement_requests","retirementReference","TEXT"],
+    ["retirement_requests","onchainReference","TEXT"],["retirement_requests","retirementTxHash","TEXT"],
+    ["retirement_requests","retirementChainId","INTEGER"],["retirement_requests","retirementBlockNumber","INTEGER"],
+    ["retirements","onchainReference","TEXT"],["retirements","txHash","TEXT"],["retirements","chainId","INTEGER"],
+    ["retirements","blockNumber","INTEGER"],["retirements","logIndex","INTEGER"],["retirements","contractAddress","TEXT"]
+  ]) addColumn(table,column,definition);
+
+  const walletFor = (userId) => db.prepare("SELECT * FROM blockchain_wallets WHERE userId=? ORDER BY verifiedAt DESC LIMIT 1").get(userId) || null;
+  const payloadFor = (op) => { try { return JSON.parse(op.payloadJson || "{}"); } catch (_) { return {}; } };
+  const saveOp = (type,userId,wallet,payload,projectId=null,tokenId=null,quantity=null) => {
+    const r=db.prepare("INSERT INTO blockchain_operations (operationType,requestedBy,walletAddress,payloadJson,projectId,tokenId,quantity) VALUES (?,?,?,?,?,?,?)")
+      .run(type,userId,wallet,JSON.stringify(payload),projectId,tokenId,quantity);
+    return db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(r.lastInsertRowid);
+  };
+  const envelope = (op,data) => ({operationId:op.id,operationType:op.operationType,chainId:chain.config().chainId,from:op.walletAddress,to:chain.config().contractAddress,data,value:"0x0"});
+  const positiveInteger = (v,label) => { const n=Number(v); if(!Number.isSafeInteger(n)||n<=0)throw new Error(label+" must be a positive whole number of credits."); return n; };
+  const event = (receipt,name,predicate) => receipt.events.find(e=>e.name===name&&predicate(e.args));
+
+  app.get("/api/blockchain/status",requireAuth,async(req,res)=>{
+    const status=await chain.getStatus(),wallet=walletFor(req.user.id);
+    res.json({...status,wallet:wallet?{address:wallet.address,verifiedAt:wallet.verifiedAt}:null});
+  });
+
+  app.post("/api/blockchain/wallet/challenge",requireAuth,(req,res)=>{
+    try{
+      const address=chain.normalizeAddress(req.body.address),nonce=crypto.randomBytes(24).toString("hex");
+      const expiresAt=new Date(Date.now()+5*60*1000).toISOString();
+      const message=["CarbonChain wallet ownership verification","Account: "+req.user.id,"Wallet: "+address,"Nonce: "+nonce,"Expires: "+expiresAt,"This proves wallet control only; it does not authorize a transaction."].join("\n");
+      const r=db.prepare("INSERT INTO blockchain_wallet_challenges (userId,walletAddress,message,expiresAt) VALUES (?,?,?,?)").run(req.user.id,address,message,expiresAt);
+      res.status(201).json({challengeId:r.lastInsertRowid,address,message,expiresAt});
+    }catch(e){res.status(400).json({message:e.message});}
+  });
+
+  app.post("/api/blockchain/wallet/verify",requireAuth,(req,res)=>{
+    try{
+      const c=db.prepare("SELECT * FROM blockchain_wallet_challenges WHERE id=? AND userId=?").get(Number(req.body.challengeId),req.user.id);
+      if(!c||c.usedAt||new Date(c.expiresAt)<=new Date())return res.status(400).json({message:"Challenge is invalid, expired or already used."});
+      const recovered=chain.verifyWalletMessage(c.message,String(req.body.signature||""));
+      if(recovered.toLowerCase()!==c.walletAddress.toLowerCase())return res.status(403).json({message:"Wallet signature does not match the requested address."});
+      db.transaction(()=>{
+        db.prepare("UPDATE blockchain_wallet_challenges SET usedAt=CURRENT_TIMESTAMP WHERE id=? AND usedAt IS NULL").run(c.id);
+        db.prepare("INSERT INTO blockchain_wallets (userId,address) VALUES (?,?) ON CONFLICT(address) DO UPDATE SET userId=excluded.userId,verifiedAt=CURRENT_TIMESTAMP").run(req.user.id,recovered);
+      })();
+      res.json({message:"Wallet verified and linked.",wallet:{address:recovered}});
+    }catch(e){res.status(400).json({message:e.message||"Wallet verification failed."});}
+  });
+
+  app.delete("/api/blockchain/wallet",requireAuth,(req,res)=>{
+    const r=db.prepare("DELETE FROM blockchain_wallets WHERE userId=?").run(req.user.id);
+    res.json({message:r.changes?"Wallet unlinked.":"No linked wallet was found."});
+  });
+
+  async function masterWallet(userId){
+    const wallet=walletFor(userId); if(!wallet)throw new Error("Master Admin must link and verify the root wallet.");
+    const ready=await chain.assertReady();
+    if(wallet.address.toLowerCase()!==ready.masterAdmin.toLowerCase())throw new Error("Linked wallet is not the immutable contract Master Admin.");
+    return {wallet,ready};
+  }
+  app.get("/api/master-admin/blockchain/roles",requireAuth,requireRole("master_admin"),async(req,res)=>{
+    try{
+      const {ready}=await masterWallet(req.user.id);
+      const users=db.prepare("SELECT u.id,u.username,u.role,w.address FROM users u LEFT JOIN blockchain_wallets w ON w.userId=u.id WHERE u.email IS NOT NULL ORDER BY u.id").all();
+      const rows=[];
+      for(const u of users){const assigned={};if(u.address)for(const role of chain.ROLE_NAMES)assigned[role]=await ready.contract.hasRole(chain.ROLE_HASHES[role],u.address);rows.push({...u,assigned});}
+      res.json({masterAdmin:ready.masterAdmin,roles:rows});
+    }catch(e){res.status(400).json({message:e.message});}
+  });
+  app.post("/api/master-admin/blockchain/role-intents",requireAuth,requireRole("master_admin"),async(req,res)=>{
+    try{
+      const {wallet,ready}=await masterWallet(req.user.id),targetId=Number(req.body.targetUserId),role=String(req.body.role||""),enabled=req.body.enabled===true;
+      if(!chain.ROLE_NAMES.includes(role))return res.status(400).json({message:"Unsupported operational role."});
+      const target=db.prepare("SELECT id,username,role FROM users WHERE id=? AND email IS NOT NULL").get(targetId);
+      if(!target)return res.status(404).json({message:"Target account not found."});
+      const targetWallet=walletFor(targetId);if(!targetWallet)return res.status(409).json({message:"Target user must verify a wallet first."});
+      const data=chain.encodeRoleUpdate(targetWallet.address,role,enabled);
+      const op=saveOp("ROLE_UPDATE",req.user.id,wallet.address,{targetId,targetAddress:targetWallet.address,role,enabled});
+      res.status(201).json({target,transaction:envelope(op,data)});
+    }catch(e){res.status(400).json({message:e.message});}
+  });
+  app.post("/api/master-admin/blockchain/control-intents",requireAuth,requireRole("master_admin"),async(req,res)=>{
+    try{
+      const {wallet,ready}=await masterWallet(req.user.id),action=String(req.body.action||"");
+      if(!["pause","unpause"].includes(action))return res.status(400).json({message:"Action must be pause or unpause."});
+      const data=chain.iface.encodeFunctionData(action==="pause"?"pausePlatform":"unpausePlatform",[]);
+      const op=saveOp("PLATFORM_CONTROL",req.user.id,wallet.address,{action});
+      res.status(201).json({transaction:envelope(op,data),paused:ready.paused});
+    }catch(e){res.status(400).json({message:e.message});}
+  });
+
+  app.post("/api/blockchain/issuance-intents",requireAuth,requireRole("reviewer","admin","master_admin"),async(req,res)=>{
+    try{
+      const id=Number(req.body.projectId),project=db.prepare("SELECT * FROM projects WHERE id=?").get(id);
+      if(!project)return res.status(404).json({message:"Project not found."});
+      if(project.status!=="Issued"||Number(project.tokenizedCredits)>0)return res.status(409).json({message:"Project must be issued and not already tokenized."});
+      const credits=positiveInteger(project.issuedCredits,"Issued quantity"),price=Number(req.body.pricePerCredit);
+      if(!Number.isFinite(price)||price<=0)return res.status(400).json({message:"A valid marketplace price is required."});
+      const issuer=walletFor(req.user.id);if(!issuer)throw new Error("Issuer must verify a wallet.");
+      if(!(await chain.hasRole("ISSUER_ROLE",issuer.address)))throw new Error("Master Admin has not delegated ISSUER_ROLE to this wallet.");
+      const sellerId=project.ownerId||req.user.id,seller=walletFor(sellerId);if(!seller)throw new Error("Project owner must verify a wallet to receive credits.");
+      const ready=await chain.assertReady(),tokenId="CC-"+id+"-"+Date.now(),data=chain.encodeIssuance(seller.address,id,credits);
+      const op=saveOp("ISSUANCE",req.user.id,issuer.address,{projectId:id,sellerId,recipient:seller.address,tokenId,onchainTokenId:String(id),credits,price},id,tokenId,credits);
+      res.status(201).json({message:"Submit this transaction from the delegated issuer wallet. The database balance is created only after receipt verification.",tokenId,transaction:envelope(op,data)});
+    }catch(e){res.status(400).json({message:e.message});}
+  });
+
+  app.post("/api/blockchain/marketplace/transfer-intents",requireAuth,async(req,res)=>{
+    try{
+      const tokenId=String(req.body.tokenId||""),quantity=positiveInteger(req.body.credits,"Quantity");
+      const token=db.prepare("SELECT c.*,p.ownerId AS sellerId,p.status AS projectStatus FROM carbon_credits c JOIN projects p ON p.id=c.projectId WHERE c.tokenId=?").get(tokenId);
+      if(!token||token.projectStatus==="Cancelled")return res.status(404).json({message:"Active token listing not found."});
+      const sellerId=token.sellerId;if(!sellerId||sellerId===req.user.id)return res.status(400).json({message:"Invalid seller for this transfer."});
+      if(quantity>Number(token.availableCredits))return res.status(409).json({message:"Insufficient listed quantity."});
+      const seller=walletFor(sellerId),buyer=walletFor(req.user.id);if(!seller||!buyer)throw new Error("Buyer and seller must both verify wallets.");
+      const ready=await chain.assertReady(),onchainId=token.onchainTokenId||token.projectId;
+      if(await ready.contract.balanceOf(seller.address,BigInt(onchainId))<BigInt(quantity))throw new Error("Seller's on-chain balance is insufficient.");
+      const data=chain.encodeTransfer(seller.address,buyer.address,onchainId,quantity);
+      const op=saveOp("MARKET_TRANSFER",req.user.id,seller.address,{sellerId,buyerId:req.user.id,sellerAddress:seller.address,buyerAddress:buyer.address,price:token.pricePerCredit,onchainTokenId:String(onchainId)},token.projectId,tokenId,quantity);
+      db.prepare("INSERT INTO notifications (userId,projectId,tokenId,type,title,message) VALUES (?,?,?,?,?,?)").run(sellerId,token.projectId,tokenId,"BLOCKCHAIN_TRANSFER_REQUEST","On-chain transfer requested","Transfer operation #"+op.id+" requires your wallet signature. Payment is not processed by this prototype.");
+      res.status(201).json({transaction:envelope(op,data),message:"Seller must sign and submit this ERC-1155 transfer. INR payment is outside this prototype."});
+    }catch(e){res.status(400).json({message:e.message});}
+  });
+
+  app.get("/api/blockchain/operations/:id",requireAuth,(req,res)=>{
+    const op=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(Number(req.params.id));
+    if(!op)return res.status(404).json({message:"Operation not found."});
+    const p=payloadFor(op),wallet=walletFor(req.user.id);
+    const allowed=op.requestedBy===req.user.id||(wallet&&wallet.address.toLowerCase()===op.walletAddress.toLowerCase())||p.sellerId===req.user.id||p.targetId===req.user.id||req.user.role==="master_admin";
+    if(!allowed)return res.status(403).json({message:"You cannot view this operation."});
+    res.json({operation:{id:op.id,type:op.operationType,status:op.status,txHash:op.txHash,payload:p,errorMessage:op.errorMessage}});
+  });
+
+  app.post("/api/blockchain/operations/:id/confirm",requireAuth,async(req,res)=>{
+    try{
+      const op=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(Number(req.params.id));
+      if(!op)return res.status(404).json({message:"Operation not found."});
+      if(op.status==="CONFIRMED")return res.status(409).json({message:"Operation is already confirmed."});
+      const p=payloadFor(op),wallet=walletFor(req.user.id);
+      const allowed=op.requestedBy===req.user.id||(wallet&&wallet.address.toLowerCase()===op.walletAddress.toLowerCase())||p.sellerId===req.user.id||req.user.role==="master_admin";
+      if(!allowed)return res.status(403).json({message:"You cannot confirm this operation."});
+      const txHash=String(req.body.txHash||""),verified=await chain.verifyTransactionReceipt(txHash),ready=await chain.assertReady();
+      const tx=await ready.provider.getTransaction(txHash);
+      if(!tx||tx.from.toLowerCase()!==op.walletAddress.toLowerCase())throw new Error("Transaction sender does not match the authorized wallet.");
+      const updateOp=(ev)=>db.prepare("UPDATE blockchain_operations SET status='CONFIRMED',txHash=?,chainId=?,blockNumber=?,logIndex=?,updatedAt=CURRENT_TIMESTAMP WHERE id=?").run(txHash,verified.chainId,verified.receipt.blockNumber,ev.logIndex,op.id);
+      db.transaction(()=>{
+        if(op.operationType==="ROLE_UPDATE"){
+          const ev=event(verified,"OperationalRoleUpdated",a=>a.account.toLowerCase()===p.targetAddress.toLowerCase()&&a.role.toLowerCase()===chain.ROLE_HASHES[p.role].toLowerCase()&&a.enabled===p.enabled&&a.changedBy.toLowerCase()===op.walletAddress.toLowerCase());
+          if(!ev)throw new Error("Expected OperationalRoleUpdated event not found.");updateOp(ev);
+        }else if(op.operationType==="ISSUANCE"){
+          const ev=event(verified,"CreditsIssued",a=>a.recipient.toLowerCase()===p.recipient.toLowerCase()&&a.tokenId===BigInt(p.onchainTokenId)&&a.amount===BigInt(p.credits)&&a.issuedBy.toLowerCase()===op.walletAddress.toLowerCase());
+          if(!ev)throw new Error("Expected CreditsIssued event not found.");
+          if(db.prepare("SELECT id FROM carbon_credits WHERE tokenId=? OR onchainTokenId=?").get(p.tokenId,p.onchainTokenId))throw new Error("This project already has a credit batch.");
+          db.prepare("INSERT INTO carbon_credits (projectId,tokenId,totalCredits,availableCredits,pricePerCredit,status,onchainTokenId,chainId,contractAddress,issuanceTxHash) VALUES (?,?,?,?,?,'Available',?,?,?,?)").run(p.projectId,p.tokenId,p.credits,p.credits,p.price,p.onchainTokenId,verified.chainId,verified.contractAddress,txHash);
+          db.prepare("INSERT INTO credit_price_history (tokenId,oldPrice,newPrice,changedBy,reason) VALUES (?,?,?,?,?)").run(p.tokenId,0,p.price,op.requestedBy,"Initial price after confirmed on-chain issuance");
+          db.prepare("INSERT INTO portfolio (userId,tokenId,creditsOwned,totalSpent) VALUES (?,?,?,0)").run(p.sellerId,p.tokenId,p.credits);
+          db.prepare("UPDATE projects SET status='Tokenized',tokenizedCredits=? WHERE id=?").run(p.credits,p.projectId);updateOp(ev);
+        }else if(op.operationType==="MARKET_TRANSFER"){
+          const ev=event(verified,"TransferSingle",a=>a.from.toLowerCase()===p.sellerAddress.toLowerCase()&&a.to.toLowerCase()===p.buyerAddress.toLowerCase()&&a.id===BigInt(p.onchainTokenId)&&a.value===BigInt(op.quantity));
+          if(!ev)throw new Error("Expected ERC-1155 TransferSingle event not found.");
+          const seller=db.prepare("SELECT * FROM portfolio WHERE userId=? AND tokenId=?").get(p.sellerId,op.tokenId);
+          if(!seller||Number(seller.creditsOwned)<Number(op.quantity))throw new Error("Seller database balance is insufficient.");
+          const total=Number(op.quantity)*Number(p.price);
+          db.prepare("UPDATE portfolio SET creditsOwned=creditsOwned-? WHERE id=?").run(op.quantity,seller.id);
+          db.prepare("DELETE FROM portfolio WHERE id=? AND creditsOwned<=0").run(seller.id);
+          const buyer=db.prepare("SELECT * FROM portfolio WHERE userId=? AND tokenId=?").get(p.buyerId,op.tokenId);
+          if(buyer)db.prepare("UPDATE portfolio SET creditsOwned=creditsOwned+?,totalSpent=totalSpent+? WHERE id=?").run(op.quantity,total,buyer.id);
+          else db.prepare("INSERT INTO portfolio (userId,tokenId,creditsOwned,totalSpent) VALUES (?,?,?,?)").run(p.buyerId,op.tokenId,op.quantity,total);
+          const avail=db.prepare("UPDATE carbon_credits SET availableCredits=availableCredits-? WHERE tokenId=? AND availableCredits>=?").run(op.quantity,op.tokenId,op.quantity);
+          if(avail.changes!==1)throw new Error("Marketplace availability changed before reconciliation.");
+          db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,type) VALUES (?,?,?,?,?,'SELL')").run(p.sellerId,op.tokenId,op.quantity,p.price,total);
+          db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,type) VALUES (?,?,?,?,?,'BUY')").run(p.buyerId,op.tokenId,op.quantity,p.price,total);updateOp(ev);
+        }else throw new Error("This operation type is not yet supported by the confirmation endpoint.");
+      })();
+      res.json({message:"Receipt verified and database reconciled.",txHash,chainId:verified.chainId,blockNumber:verified.receipt.blockNumber});
+    }catch(e){res.status(400).json({message:e.message||"Transaction reconciliation failed."});}
+  });
+}
+
+module.exports = { mountBlockchainRoutes };
