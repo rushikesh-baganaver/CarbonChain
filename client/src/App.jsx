@@ -58,6 +58,11 @@ function App() {
   const [blockchainOperations, setBlockchainOperations] = useState([]);
   const [blockchainRoles, setBlockchainRoles] = useState([]);
   const [blockchainBusy, setBlockchainBusy] = useState(false);
+  const [approvalOperatorAddress, setApprovalOperatorAddress] = useState("");
+  const [blockchainStatus, setBlockchainStatus] = useState(null);
+  const [blockchainOperations, setBlockchainOperations] = useState([]);
+  const [blockchainRoles, setBlockchainRoles] = useState([]);
+  const [blockchainBusy, setBlockchainBusy] = useState(false);
 
   const [showForm, setShowForm] = useState(false);
   const [showMarketplace, setShowMarketplace] = useState(true);
@@ -491,6 +496,141 @@ function App() {
     finally { setBlockchainBusy(false); }
   };
 
+  const fetchBlockchain = async () => {
+    try {
+      const response = await apiFetch(API_URL + "/blockchain/status");
+      const status = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(status.message || "Unable to load blockchain status.");
+      setBlockchainStatus(status);
+      const opsResponse = await apiFetch(API_URL + "/blockchain/operations");
+      const ops = await opsResponse.json().catch(() => ({}));
+      if (opsResponse.ok) setBlockchainOperations(ops.operations || []);
+      if (currentUser?.role === "master_admin") {
+        const roleResponse = await apiFetch(API_URL + "/master-admin/blockchain/roles");
+        const roleData = await roleResponse.json().catch(() => ({}));
+        if (roleResponse.ok) setBlockchainRoles(roleData.roles || []);
+      }
+    } catch (error) { console.error("Blockchain status:", error); }
+  };
+
+  const connectBlockchainWallet = async () => {
+    if (!window.ethereum) return alert("No browser wallet detected. Install or enable MetaMask.");
+    try {
+      setBlockchainBusy(true);
+      const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+      const address = accounts?.[0];
+      if (!address) throw new Error("No wallet account selected.");
+      const response = await apiFetch(API_URL + "/blockchain/wallet/challenge", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address }),
+      });
+      const challenge = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(challenge.message || "Could not create wallet challenge.");
+      const bytes = new TextEncoder().encode(challenge.message);
+      const message = "0x" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+      const signature = await window.ethereum.request({ method: "personal_sign", params: [message, address] });
+      const verify = await apiFetch(API_URL + "/blockchain/wallet/verify", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challengeId: challenge.challengeId, signature }),
+      });
+      const result = await verify.json().catch(() => ({}));
+      if (!verify.ok) throw new Error(result.message || "Wallet verification failed.");
+      await fetchBlockchain();
+      alert("Wallet linked: " + result.wallet.address);
+    } catch (error) { alert(error.message || "Wallet connection cancelled."); }
+    finally { setBlockchainBusy(false); }
+  };
+
+  const submitBlockchainTransaction = async (transaction) => {
+    if (!window.ethereum) throw new Error("A browser wallet is required.");
+    const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+    if (!accounts?.[0] || accounts[0].toLowerCase() !== transaction.from.toLowerCase()) throw new Error("Select the linked wallet " + transaction.from + " in MetaMask.");
+    const chainId = Number(BigInt(await window.ethereum.request({ method: "eth_chainId" })));
+    if (chainId !== Number(transaction.chainId)) throw new Error("Switch MetaMask to chain ID " + transaction.chainId + " before signing.");
+    return window.ethereum.request({ method: "eth_sendTransaction", params: [{
+      from: transaction.from, to: transaction.to, data: transaction.data, value: transaction.value || "0x0",
+    }] });
+  };
+
+  const executeBlockchainOperation = async (id) => {
+    try {
+      setBlockchainBusy(true);
+      const detailResponse = await apiFetch(API_URL + "/blockchain/operations/" + id);
+      const detail = await detailResponse.json().catch(() => ({}));
+      if (!detailResponse.ok || !detail.operation?.transaction) throw new Error(detail.message || "Transaction details unavailable.");
+      const txHash = await submitBlockchainTransaction(detail.operation.transaction);
+      const response = await apiFetch(API_URL + "/blockchain/operations/" + id + "/confirm", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || "Transaction sent but not reconciled. Hash: " + txHash);
+      await Promise.all([fetchBlockchain(), refreshData()]);
+      alert(result.message + "\n" + txHash);
+    } catch (error) { alert(error.message); }
+    finally { setBlockchainBusy(false); }
+  };
+
+  const changeBlockchainRole = async (targetUserId, role, enabled) => {
+    if (!window.confirm((enabled ? "Grant " : "Revoke ") + role + "?")) return;
+    try {
+      setBlockchainBusy(true);
+      const response = await apiFetch(API_URL + "/master-admin/blockchain/role-intents", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetUserId, role, enabled }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Could not prepare role change.");
+      const txHash = await submitBlockchainTransaction(data.transaction);
+      const confirm = await apiFetch(API_URL + "/blockchain/operations/" + data.transaction.operationId + "/confirm", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
+      });
+      const result = await confirm.json().catch(() => ({}));
+      if (!confirm.ok) throw new Error(result.message || "Role transaction sent but not reconciled. " + txHash);
+      await fetchBlockchain();
+      alert((enabled ? "Permission delegated. " : "Permission revoked. ") + txHash);
+    } catch (error) { alert(error.message); }
+    finally { setBlockchainBusy(false); }
+  };
+
+  const setBlockchainPause = async (action) => {
+    if (!window.confirm(action === "pause" ? "Pause contract transfers, issuance and retirement?" : "Unpause the contract?")) return;
+    try {
+      setBlockchainBusy(true);
+      const response = await apiFetch(API_URL + "/master-admin/blockchain/control-intents", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Could not prepare contract control.");
+      const txHash = await submitBlockchainTransaction(data.transaction);
+      const confirm = await apiFetch(API_URL + "/blockchain/operations/" + data.transaction.operationId + "/confirm", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
+      });
+      const result = await confirm.json().catch(() => ({}));
+      if (!confirm.ok) throw new Error(result.message || "Control transaction sent but not reconciled. " + txHash);
+      await fetchBlockchain(); alert(result.message);
+    } catch (error) { alert(error.message); }
+    finally { setBlockchainBusy(false); }
+  };
+
+  const approveBlockchainOperator = async () => {
+    try {
+      setBlockchainBusy(true);
+      const response = await apiFetch(API_URL + "/blockchain/approval-intents", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operatorAddress: approvalOperatorAddress, approved: true }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Could not prepare operator approval.");
+      const txHash = await submitBlockchainTransaction(data.transaction);
+      const confirm = await apiFetch(API_URL + "/blockchain/operations/" + data.transaction.operationId + "/confirm", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
+      });
+      const result = await confirm.json().catch(() => ({}));
+      if (!confirm.ok) throw new Error(result.message || "Approval sent but not reconciled. " + txHash);
+      setApprovalOperatorAddress(""); await fetchBlockchain(); alert("Operator approval confirmed.");
+    } catch (error) { alert(error.message); }
+    finally { setBlockchainBusy(false); }
+  };
+
   useEffect(() => {
     const restoreSession = async () => {
       if (!localStorage.getItem("carbonchain_token")) { setLoading(false); return; }
@@ -508,6 +648,11 @@ function App() {
     };
     restoreSession();
   }, []);
+
+  useEffect(() => {
+    if (currentUser) fetchBlockchain();
+    else { setBlockchainStatus(null); setBlockchainOperations([]); setBlockchainRoles([]); }
+  }, [currentUser?.id, currentUser?.role]);
 
   useEffect(() => {
     if (currentUser) fetchBlockchain();
