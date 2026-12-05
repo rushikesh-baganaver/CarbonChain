@@ -43,7 +43,10 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
 
   app.get("/api/blockchain/status",requireAuth,async(req,res)=>{
     const status=await chain.getStatus(),wallet=walletFor(req.user.id);
-    res.json({...status,wallet:wallet?{address:wallet.address,verifiedAt:wallet.verifiedAt}:null});
+    const onchainCredits=Number(db.prepare("SELECT COUNT(*) AS count FROM carbon_credits WHERE contractAddress IS NOT NULL").get().count)>0;
+    const onchainOperations=Number(db.prepare("SELECT COUNT(*) AS count FROM blockchain_operations WHERE status IN ('PENDING','SUBMITTED','CONFIRMED')").get().count)>0;
+    const protectedRecords=onchainCredits||onchainOperations;
+    res.json({...status,protectedRecords,message:!status.enabled&&protectedRecords?"Blockchain integration is currently disabled, but on-chain records exist. Re-enable the verified network configuration before any wallet or ledger operations.":status.message,wallet:wallet?{address:wallet.address,verifiedAt:wallet.verifiedAt}:null});
   });
 
   app.post("/api/blockchain/wallet/challenge",requireAuth,(req,res)=>{
