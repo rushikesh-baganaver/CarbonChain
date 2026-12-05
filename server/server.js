@@ -5,6 +5,7 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 require("dotenv").config();
+const { getBlockchainStatus } = require("./blockchain");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -367,6 +368,20 @@ function errorResponse(res, error, message) {
 // ======================================================
 // HEALTH CHECK AND USERS
 // ======================================================
+app.get("/api/blockchain/status", requireAuth, async (req, res) => {
+  try {
+    const status = await getBlockchainStatus();
+    return res.json(status);
+  } catch (error) {
+    console.error("Blockchain status check failed:", error);
+    return res.status(503).json({
+      enabled: process.env.BLOCKCHAIN_ENABLED === "true",
+      connected: false,
+      message: "Blockchain connection is unavailable. Existing SQLite workflows are unaffected."
+    });
+  }
+});
+
 
 app.get("/", (req, res) => {
   res.json({ message: "CarbonChain API is running", status: "OK", database: "SQLite connected" });
