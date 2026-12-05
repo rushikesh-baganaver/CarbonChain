@@ -127,6 +127,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       if(project.status!=="Issued"||Number(project.tokenizedCredits)>0)return res.status(409).json({message:"Project must be issued and not already tokenized."});
       const cap=positiveInteger(project.issuedCredits,"Verified issued credit quantity");
       if(db.prepare("SELECT id FROM blockchain_operations WHERE operationType='ISSUANCE' AND projectId=? AND status IN ('PENDING','SUBMITTED','CONFIRMED')").get(projectId))return res.status(409).json({message:"An issuance operation already exists for this project."});
+      if(db.prepare("SELECT id FROM blockchain_operations WHERE operationType='ISSUANCE_CAP' AND projectId=? AND status IN ('PENDING','SUBMITTED')").get(projectId))return res.status(409).json({message:"An issuance-cap transaction is already pending for this project."});
       const currentCap=await ready.contract.issuanceCap(BigInt(projectId));
       if(currentCap===BigInt(cap))return res.status(409).json({message:"The exact Master Admin issuance cap is already set."});
       const data=chain.encodeIssuanceCap(projectId,cap);
