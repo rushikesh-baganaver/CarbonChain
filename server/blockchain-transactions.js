@@ -32,6 +32,9 @@ function createBlockchainTransactionTable(db) {
       amount TEXT,
       payloadHash TEXT NOT NULL,
       transactionHash TEXT UNIQUE,
+      blockNumber TEXT,
+      gasUsed TEXT,
+      receiptStatus INTEGER,
       status TEXT NOT NULL DEFAULT 'PENDING',
       errorMessage TEXT,
       createdBy INTEGER,
@@ -45,6 +48,10 @@ function createBlockchainTransactionTable(db) {
     CREATE INDEX IF NOT EXISTS idx_blockchain_transactions_status
       ON blockchain_transactions(status, createdAt DESC);
   `);
+  const columns = db.prepare("PRAGMA table_info(blockchain_transactions)").all();
+  if (!columns.some(column => column.name === "blockNumber")) db.exec("ALTER TABLE blockchain_transactions ADD COLUMN blockNumber TEXT");
+  if (!columns.some(column => column.name === "gasUsed")) db.exec("ALTER TABLE blockchain_transactions ADD COLUMN gasUsed TEXT");
+  if (!columns.some(column => column.name === "receiptStatus")) db.exec("ALTER TABLE blockchain_transactions ADD COLUMN receiptStatus INTEGER");
 }
 
 function createTransactionIntent(db, input) {
@@ -143,11 +150,20 @@ function transitionTransaction(db, id, nextStatus, details = {}) {
     SET status = ?,
         transactionHash = COALESCE(?, transactionHash),
         errorMessage = ?,
+        blockNumber = COALESCE(?, blockNumber),
+        gasUsed = COALESCE(?, gasUsed),
+        receiptStatus = COALESCE(?, receiptStatus),
         submittedAt = CASE WHEN ? = 'SUBMITTED' THEN CURRENT_TIMESTAMP ELSE submittedAt END,
         confirmedAt = CASE WHEN ? = 'CONFIRMED' THEN CURRENT_TIMESTAMP ELSE confirmedAt END,
         updatedAt = CURRENT_TIMESTAMP
     WHERE id = ?
-  `).run(status, transactionHash, errorMessage, status, status, String(id));
+  `).run(
+    status, transactionHash, errorMessage,
+    details.blockNumber == null ? null : String(details.blockNumber),
+    details.gasUsed == null ? null : String(details.gasUsed),
+    details.receiptStatus == null ? null : Number(details.receiptStatus),
+    status, status, String(id)
+  );
   return db.prepare("SELECT * FROM blockchain_transactions WHERE id = ?").get(String(id));
 }
 
