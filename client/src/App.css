@@ -138,3 +138,20 @@ main > h2 { text-align: center; margin-bottom: 18px; }
 .edit-btn:hover, .demo-user-control button:hover { opacity: .9; }
 .project-actions .edit-btn { background: #356f8d; }
 @media (max-width: 560px) { .auth-card { padding: 22px; } .auth-main { padding-top: 24px; } }
+
+
+/* Master administrator account management */
+.admin-users-section { margin: 22px 0; padding: 20px; background: #fff; border: 1px solid #d8dfdc; border-radius: 10px; }
+.admin-users-section .section-header { align-items: center; gap: 14px; }
+.admin-users-section .section-header h2 { margin: 0 0 5px; }
+.admin-users-section .section-header p { margin: 0; color: #64716c; font-size: .9rem; }
+.admin-users-list { display: grid; gap: 10px; margin-top: 16px; }
+.admin-user-row { display: flex; align-items: center; gap: 14px; justify-content: space-between; padding: 12px; border: 1px solid #e0e6e3; border-radius: 8px; }
+.admin-user-row > div { display: grid; gap: 4px; min-width: 0; }
+.admin-user-row small { color: #64716c; overflow-wrap: anywhere; }
+.role-badge { padding: 5px 9px; border-radius: 20px; background: #edf1ef; text-transform: capitalize; font-size: .8rem; }
+.role-master_admin { background: #e4f1e8; color: #17633d; font-weight: 700; }
+.role-admin { background: #e7effb; color: #245a9b; font-weight: 700; }
+.master-admin-label { color: #17633d; font-size: .82rem; }
+.admin-user-row button { border: 0; border-radius: 6px; padding: 8px 12px; background: #356f8d; color: #fff; cursor: pointer; }
+@media (max-width: 650px) { .admin-user-row { align-items: flex-start; flex-wrap: wrap; } .admin-users-section .section-header { align-items: flex-start; flex-direction: column; } }
