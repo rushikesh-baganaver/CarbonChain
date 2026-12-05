@@ -62,11 +62,13 @@ rl.question('To confirm, type DELETE NIKHIL: ', (answer) => {
       }
 
       db.prepare("DELETE FROM users WHERE id = ?").run(account.id);
+      const firstRemainingAccount = db.prepare("SELECT id FROM users WHERE email IS NOT NULL ORDER BY id ASC LIMIT 1").get();
+      if (firstRemainingAccount) db.prepare("UPDATE users SET role = ? WHERE id = ?").run("master_admin", firstRemainingAccount.id);
     });
 
     removeAccount();
     console.log('The "Nikhil" account has been deleted. Existing project and buyer history has been preserved.');
-    console.log("The next account registered in this database will become the master administrator, provided no other registered accounts remain.");
+    console.log("The earliest remaining registered account, if one exists, is now the master administrator. If no registered accounts remain, the next account registered will become the master administrator.");
   } catch (error) {
     console.error("Account deletion failed; the transaction was rolled back:", error.message);
     process.exitCode = 1;
