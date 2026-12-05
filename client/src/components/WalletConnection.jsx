@@ -15,6 +15,9 @@ function WalletConnection() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [delegations, setDelegations] = useState([]);
+  const [selectedDelegation, setSelectedDelegation] = useState("");
+  const [roleSyncBusy, setRoleSyncBusy] = useState(false);
 
   const refreshWallet = useCallback(async () => {
     try {
@@ -22,6 +25,12 @@ function WalletConnection() {
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || "Unable to load wallet status.");
       setWalletData(data);
+      if (data.isMasterAdminRoot) {
+        const governanceResponse = await apiFetch(API_URL + "/master-admin/blockchain/governance");
+        const governance = await governanceResponse.json().catch(() => ({}));
+        if (!governanceResponse.ok) throw new Error(governance.message || "Unable to load contract role delegations.");
+        setDelegations(Array.isArray(governance.delegations) ? governance.delegations : []);
+      }
     } catch (err) {
       setError(err.message);
     }
@@ -99,6 +108,47 @@ function WalletConnection() {
     }
   };
 
+  const synchronizeContractRole = async () => {
+    setError("");
+    setMessage("");
+    const delegation = delegations.find(item => String(item.id) === selectedDelegation);
+    if (!delegation) { setError("Select an application permission delegation first."); return; }
+    if (!window.ethereum) { setError("MetaMask was not detected."); return; }
+    const action = delegation.revokedAt ? "REVOKE" : "GRANT";
+    if (!window.confirm(action === "GRANT"
+      ? "Grant this account the matching Solidity contract role? This requires a blockchain transaction and gas."
+      : "The application permission is already revoked. Submit the matching on-chain role revocation?")) return;
+    setRoleSyncBusy(true);
+    try {
+      const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+      const from = accounts?.[0];
+      if (!from || from.toLowerCase() !== linkedWallet?.walletAddress?.toLowerCase()) throw new Error("Switch MetaMask to the linked Master Admin root wallet before signing.");
+      const chainHex = await window.ethereum.request({ method: "eth_chainId" });
+      const chainId = Number.parseInt(chainHex, 16);
+      if (chainId !== Number(linkedWallet.chainId)) throw new Error("MetaMask is connected to a different network from the linked root wallet.");
+      const prepareResponse = await apiFetch(API_URL + "/master-admin/blockchain/role-sync/prepare", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetUserId: delegation.userId, permission: delegation.permission, action })
+      });
+      const preparedData = await prepareResponse.json().catch(() => ({}));
+      if (!prepareResponse.ok) throw new Error(preparedData.message || "Unable to prepare the contract role transaction.");
+      const call = preparedData.transaction;
+      if (from.toLowerCase() !== call.rootWallet.toLowerCase() || chainId !== Number(call.chainId)) throw new Error("MetaMask account or network changed. Reconnect the linked root wallet and try again.");
+      setMessage("Review the contract role change in MetaMask. Nothing is sent until you confirm there.");
+      const transactionHash = await window.ethereum.request({ method: "eth_sendTransaction", params: [{ from, to: call.contractAddress, data: call.data }] });
+      const recordResponse = await apiFetch(API_URL + "/master-admin/blockchain/role-sync/submitted", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ transactionHash })
+      });
+      const recorded = await recordResponse.json().catch(() => ({}));
+      if (!recordResponse.ok) throw new Error("MetaMask submitted transaction " + transactionHash + ", but CarbonChain could not verify and record it: " + (recorded.message || "unknown error") + ". Keep the hash for reconciliation.");
+      setMessage("Contract role transaction submitted and recorded. Hash: " + transactionHash);
+      await refreshWallet();
+    } catch (err) {
+      setError(err?.code === 4001 ? "You rejected the MetaMask transaction." : err.message || "Contract role synchronization failed.");
+    } finally { setRoleSyncBusy(false); }
+  };
+
   const unlink = async () => {
     if (!window.confirm("Unlink this wallet from your CarbonChain account? This does not affect assets or transactions on the blockchain.")) return;
     setBusy(true);
@@ -153,6 +203,25 @@ function WalletConnection() {
       {!window.ethereum && <p className="section-note">MetaMask browser extension not detected in this browser.</p>}
       {message && <p className="wallet-success" role="status">{message}</p>}
       {error && <p className="wallet-error" role="alert">{error}</p>}
+
+      {isRoot && (
+        <div className="wallet-detail-card contract-role-sync">
+          <h3>Contract Role Synchronization</h3>
+          <p>Choose an existing application delegation. Active permissions prepare a Solidity role grant; revoked permissions prepare the matching on-chain role revocation.</p>
+          <label htmlFor="contract-role-delegation">Application delegation</label>
+          <select id="contract-role-delegation" value={selectedDelegation} onChange={event => setSelectedDelegation(event.target.value)} disabled={roleSyncBusy}>
+            <option value="">Select account and permission</option>
+            {delegations.filter(item => ["PROJECT_REGISTER", "PROJECT_VERIFY", "CREDIT_ISSUE", "PROJECT_DEACTIVATE"].includes(item.permission)).map(item => (
+              <option key={item.id} value={item.id}>{item.username} | {item.permission} | {item.revokedAt ? "Application permission revoked" : "Application permission active"}</option>
+            ))}
+          </select>
+          <button type="button" onClick={synchronizeContractRole} disabled={roleSyncBusy || !selectedDelegation || !accountMatches}>
+            {roleSyncBusy ? "Waiting for MetaMask..." : "Review and sign contract role change"}
+          </button>
+          {!accountMatches && <p className="wallet-warning">Connect the linked Master Admin wallet in MetaMask to enable contract role changes.</p>}
+          <p className="section-note">Every change is explicitly signed in MetaMask. Network gas fees apply. Revoking an application permission does not automatically remove an already-granted Solidity role.</p>
+        </div>
+      )}
 
       <div className="database-warning">
         <strong>Security boundary</strong>
