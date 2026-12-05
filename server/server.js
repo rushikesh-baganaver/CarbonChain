@@ -6,6 +6,7 @@ const fs = require("fs");
 const path = require("path");
 require("dotenv").config();
 const { getBlockchainStatus } = require("./blockchain");
+const { prepareContractRoleChange } = require("./blockchain-role-sync");
 const { createBlockchainTransactionTable, listBlockchainTransactions } = require("./blockchain-transactions");
 const { reconcileSubmittedTransactions } = require("./blockchain-reconciliation");
 const {
@@ -523,6 +524,23 @@ app.delete("/api/master-admin/blockchain/delegations/:id", requireAuth, requireM
     return res.json(revokeDelegation(db, { actorId: req.user.id, delegationId: id }));
   } catch (error) {
     return res.status(error.code === "NOT_FOUND" ? 404 : 400).json({ message: error.message });
+  }
+});
+
+app.post("/api/master-admin/blockchain/role-sync/prepare", requireAuth, requireMasterAdminRoot, async (req, res) => {
+  try {
+    const prepared = await prepareContractRoleChange(db, {
+      actorId: req.user.id,
+      targetUserId: req.body.targetUserId,
+      permission: req.body.permission,
+      action: req.body.action
+    });
+    return res.json({
+      message: "Contract role call prepared. No transaction has been sent.",
+      transaction: prepared
+    });
+  } catch (error) {
+    return res.status(400).json({ message: error.message });
   }
 });
 
