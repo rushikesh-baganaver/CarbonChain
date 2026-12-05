@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import "./App.css";
+import WalletConnection from "./components/WalletConnection.jsx";
 
 const API_URL = "http://localhost:5000/api";
 
@@ -935,6 +936,7 @@ function App() {
             ["marketplace", "Marketplace"],
             ["portfolio", isStaff ? "Platform Portfolios" : "My Portfolio"],
             ["transactions", "Transactions"],
+            ["wallet", "Wallet"],
             ["retirement", "Retirements"],
             ["notifications", `Notifications${unreadNotifications ? ` (${unreadNotifications})` : ""}`],
             ...(isStaff ? [["cancellations", "Cancellation Log"]] : []),
@@ -949,11 +951,14 @@ function App() {
           marketplace: "Carbon Credit Marketplace",
           portfolio: isStaff ? "Platform Credit Portfolios" : "My Carbon Portfolio",
           transactions: isStaff ? "Platform Trading History" : "My Trading History",
+          wallet: "Wallet Connection",
           retirement: "Retirement Management",
           notifications: "Notifications",
           cancellations: "Project Cancellation Log",
           accounts: "Account Management",
         })[currentPage]}</h2>
+
+        {currentPage === "wallet" && <WalletConnection />}
 
         {currentPage === "dashboard" && (
         <div className="stats">
