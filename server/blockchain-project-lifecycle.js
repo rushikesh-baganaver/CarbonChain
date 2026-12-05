@@ -113,6 +113,8 @@ async function verifyLifecycleTransaction(db,{actorId,projectId,transactionHash,
   if(!pending) throw new Error("Prepare the requested blockchain action before submitting a transaction.");
   const ctx=await context(db,actorId,operation==="PROJECT_VERIFICATION"?"PROJECT_VERIFY":"CREDIT_ISSUE",request);
   if(ctx.wallet.walletAddress.toLowerCase()!==pending.fromAddress.toLowerCase()||ctx.chainId!==Number(pending.chainId)||ctx.contract.toLowerCase()!==pending.contractAddress.toLowerCase()) throw new Error("The linked wallet or blockchain configuration changed after preparation.");
+  const requiredRole=operation==="PROJECT_VERIFICATION"?"VERIFIER_ROLE":"ISSUER_ROLE";
+  if(!await hasRole(ctx.wallet.walletAddress,requiredRole,request)) throw new Error("The linked wallet no longer holds the required on-chain "+requiredRole+".");
   const tx=await request(ctx.rpcUrl,"eth_getTransactionByHash",[hash]);
   if(!tx) throw new Error("RPC cannot find this transaction yet. Wait briefly and retry.");
   if(String(tx.from).toLowerCase()!==pending.fromAddress.toLowerCase()||String(tx.to).toLowerCase()!==pending.contractAddress.toLowerCase()||String(tx.input||tx.data).toLowerCase()!==pending.calldata.toLowerCase()||Number(BigInt(tx.chainId||"0x"+ctx.chainId.toString(16)))!==ctx.chainId) throw new Error("Transaction sender, destination, network or calldata does not match the prepared action.");
