@@ -1003,7 +1003,7 @@ function App() {
                       {project.status === "Pending Verification" && (
                         <>
                           {project.ownerId === currentUser.id && <button className="edit-btn" onClick={() => handleEditProject(project)}>Edit Project</button>}
-                          <button
+                          {project.ownerId === currentUser.id && <button
                             className="screen-btn"
                             disabled={actionId === `assess-${project.id}`}
                             onClick={() => assessProject(project.id)}
@@ -1013,7 +1013,7 @@ function App() {
                               : project.oracleAssessmentStatus
                                 ? "Run Screening Again"
                                 : "Run Evidence Screening"}
-                          </button>
+                          </button>}
 
                           {project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && (currentUser.role === "reviewer" || currentUser.role === "admin") && (
                             <button
