@@ -602,6 +602,27 @@ function App() {
     );
   }
 
+  if (!currentUser) {
+    return (
+      <div className="app auth-app">
+        <header><h1>CarbonChain</h1><p>Environmental projects and carbon-credit management</p></header>
+        <main className="auth-main">
+          <form className="auth-card" onSubmit={handleAuthSubmit}>
+            <h2>{authMode === "login" ? "Welcome back" : "Create your CarbonChain account"}</h2>
+            <p>{authMode === "login" ? "Log in to continue to your dashboard." : "Join CarbonChain to register and manage environmental projects."}</p>
+            {authMode === "register" && <><label htmlFor="auth-username">Full name</label><input id="auth-username" name="username" value={authData.username} onChange={handleAuthChange} minLength="2" maxLength="50" required /></>}
+            <label htmlFor="auth-email">Email address</label>
+            <input id="auth-email" type="email" name="email" value={authData.email} onChange={handleAuthChange} autoComplete="email" required />
+            <label htmlFor="auth-password">Password</label>
+            <input id="auth-password" type="password" name="password" value={authData.password} onChange={handleAuthChange} minLength="8" autoComplete={authMode === "login" ? "current-password" : "new-password"} required />
+            {authMode === "register" && <small className="auth-hint">Use at least 8 characters. Passwords are securely hashed before storage.</small>}
+            <button className="submit-btn" type="submit" disabled={authSubmitting}>{authSubmitting ? "Please wait..." : authMode === "login" ? "Log in" : "Create account"}</button>
+            <button className="auth-switch" type="button" onClick={() => setAuthMode(authMode === "login" ? "register" : "login")}>{authMode === "login" ? "New to CarbonChain? Create an account" : "Already registered? Log in"}</button>
+          </form>
+        </main>
+      </div>
+    );
+  }
   // =====================================================
   // UI
   // =====================================================
@@ -620,18 +641,8 @@ function App() {
           Carbon-credit management prototype with simulated issuance and trading
         </p>
         <div className="demo-user-control">
-          <label htmlFor="demo-user">Demo account:</label>
-          <select
-            id="demo-user"
-            value={currentUserId}
-            onChange={(event) => setCurrentUserId(Number(event.target.value))}
-            disabled={users.length === 0}
-          >
-            {users.map((user) => (
-              <option key={user.id} value={user.id}>{user.username}</option>
-            ))}
-          </select>
-          <small>Demo account switching only. This is not secure login.</small>
+          <span>Signed in as <strong>{currentUser.username}</strong> ({currentUser.role})</span>
+          <button type="button" onClick={handleLogout}>Log out</button>
         </div>
       </header>
 
