@@ -1,75 +1,80 @@
 # CarbonChain
-### A Blockchain-Based Carbon Credit Trading Platform with Proof-of-Impact Verification
+### A Carbon Credit Management and Trading Prototype with Proof-of-Impact Verification
 
-CarbonChain is a proposed blockchain-based platform designed to support transparent carbon credit management and trading through environmental project verification, smart contracts, and Proof-of-Impact Oracles.
+CarbonChain is a student project exploring how environmental projects and carbon credits could be managed through a transparent digital workflow.
 
-The platform aims to connect environmental projects with a transparent carbon credit lifecycle, from project registration and evidence submission to verification, credit issuance, trading, and retirement.
+The prototype currently uses a React frontend, an Express backend, and an SQLite database. It supports project registration and management, a simulated carbon-credit lifecycle, a marketplace, demo buyer portfolios, purchases, and retirement records.
 
-> **Project status:** Prototype under development. The current implementation includes a React frontend, an Express backend, and SQLite-based project management. Blockchain integration and the Python Proof-of-Impact Oracle are planned components of the architecture and should not be considered production-ready.
+> **Important project status:** This is a local development prototype. The current demo user system is not secure authentication. Credit issuance and trading are simulated in SQLite. The Python Proof-of-Impact Oracle, Solidity smart contracts, blockchain transactions, and MetaMask integration are not implemented yet. This prototype is not a certified carbon registry or a production carbon-credit marketplace.
 
 ---
 
-## 1. Project Overview
+## 1. What CarbonChain is trying to do
 
-Carbon credit systems can face challenges involving transparency, verification, traceability, and double counting.
+The project explores a workflow for managing environmental projects and the carbon credits associated with them:
 
-CarbonChain explores how blockchain technology and an oracle-assisted verification process can help address these challenges.
+1. Register an environmental project and describe its evidence.
+2. Review and verify the project.
+3. Issue a simulated quantity of carbon credits.
+4. Tokenize the issued credits in the local database.
+5. Make available credits visible in the marketplace.
+6. Let demo buyers purchase credits.
+7. Let a buyer retire only the credits held in their own demo portfolio.
+8. Keep a retirement record for traceability.
 
-The platform is designed around the following workflow:
+Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂e)**.
 
-1. Environmental project registration
-2. Environmental evidence submission
-3. Proof-of-Impact Oracle verification
-4. Carbon credit issuance
-5. Tokenized carbon credit trading
-6. Carbon credit retirement
+## 2. Current implementation
 
-## 2. Key Features
+### Frontend
+- React application built with Vite.
+- Environmental project registration form.
+- Project status and lifecycle actions.
+- Dashboard statistics.
+- Carbon-credit marketplace.
+- Demo buyer portfolio.
+- Purchase and trade history views.
+- Buyer-owned credit retirement action.
 
-### Currently Implemented
+### Backend
+- Node.js and Express REST API.
+- SQLite database using `better-sqlite3`.
+- Project registration, verification, issuance, and tokenization routes.
+- Marketplace listing and simulated purchase transactions.
+- Demo user records.
+- User-scoped portfolio and trade-history queries.
+- Buyer-owned credit retirement.
+- Retirement ledger with unique retirement references.
+- Project deletion checks that reject deletion when transaction, portfolio, or retirement history exists.
+- Database migrations for selected columns from earlier versions.
 
-- Environmental project registration
-- Project listing and management
-- Project verification through the backend API
-- Dashboard statistics
-- SQLite database integration
-- Project deletion
-- Carbon credit marketplace interface
+### Important limitations
+- Demo users are selected by a `userId` value. This is for development only and does not prove a user's identity.
+- No password login, sessions, access tokens, or production authorization are implemented.
+- Purchases and retirements update the local SQLite database. They are not blockchain transactions.
+- Project verification is currently a manual demo action. It is not performed by an automated Proof-of-Impact Oracle.
+- Project evidence is stored as text in the current project form; automated document, image, satellite, or sensor evidence assessment is not implemented.
+- The prototype's statistics and sample project values are demonstration data, not independently verified environmental claims.
 
-### Planned Features
+## 3. Technology stack
 
-- Python-based Proof-of-Impact Oracle
-- Automated environmental evidence assessment
-- Solidity smart contracts
-- Carbon credit tokenization
-- Blockchain-based credit issuance
-- Token transfers and trading
-- Carbon credit retirement on the blockchain
-- MetaMask wallet integration
-- Transaction and verification history
+| Component | Technology | Current status |
+|---|---|---|
+| Frontend | React | Implemented |
+| Frontend tooling | Vite | Implemented |
+| Backend | Node.js, Express | Implemented |
+| Database | SQLite, better-sqlite3 | Implemented |
+| Version control | Git, GitHub | Used |
+| Proof-of-Impact Oracle | Python | Planned |
+| Smart contracts | Solidity | Planned |
+| Blockchain development | Hardhat | Planned |
+| Wallet connection | MetaMask | Planned |
+| Blockchain network | Ethereum-compatible test network | Planned |
 
-## 3. Technology Stack
-
-| Component | Technology |
-|---|---|
-| Frontend | React.js |
-| Frontend tooling | Vite |
-| Programming language | JavaScript |
-| Backend | Node.js, Express.js |
-| Database | SQLite |
-| Database library | better-sqlite3 |
-| Blockchain | Ethereum-compatible network (planned) |
-| Smart contracts | Solidity (planned) |
-| Development framework | Hardhat (planned) |
-| Wallet | MetaMask (planned) |
-| Oracle | Python (planned) |
-| Version control | Git and GitHub |
-
-## 4. Project Structure
+## 4. Project structure
 
 ```text
 CarbonChain/
-│
 ├── client/
 │   ├── public/
 │   ├── src/
@@ -78,80 +83,53 @@ CarbonChain/
 │   │   ├── App.css
 │   │   ├── index.css
 │   │   └── main.jsx
+│   ├── index.html
 │   ├── package.json
 │   └── vite.config.js
-│
 ├── server/
 │   ├── server.js
 │   ├── package.json
 │   └── package-lock.json
-│
 ├── .gitignore
 ├── package.json
 └── package-lock.json
 ```
 
-Additional directories for the Python oracle and Solidity smart contracts will be incorporated as those components are developed.
+The Python oracle and Solidity contract folders will be added when those components are developed.
 
-## 5. Installation and Setup
+## 5. Run the project locally
 
-### Prerequisites
-
-Install the following:
-
-- Node.js
-- npm
+### Requirements
+- Node.js and npm
 - Git
 
-### Step 1: Clone the Repository
+### Start the backend
 
-```bash
-git clone https://github.com/rushikesh-baganaver/CarbonChain.git
-```
-
-Navigate to the project directory:
-
-```bash
-cd CarbonChain
-```
-
-### Step 2: Configure the Backend
-
-Open a terminal:
+Open a terminal in the project folder:
 
 ```bash
 cd server
 npm install
+npm start
 ```
 
-Start the backend server:
-
-```bash
-node server.js
-```
-
-The backend API runs at:
+The API runs at:
 
 ```text
 http://localhost:5000
 ```
 
-### Step 3: Configure the Frontend
+### Start the frontend
 
-Open a second terminal:
+Open a second terminal in the project folder:
 
 ```bash
 cd client
 npm install
-```
-
-Start the React development server:
-
-```bash
 npm run dev
 ```
 
-Open the frontend in your browser:
+Vite displays the local frontend address in the terminal, normally:
 
 ```text
 http://localhost:5173
@@ -159,84 +137,100 @@ http://localhost:5173
 
 Keep both terminals running while using the application.
 
-## 6. Backend API
-
-The current backend provides the following endpoints:
+## 6. Backend API reference
 
 | Method | Endpoint | Purpose |
 |---|---|---|
 | GET | `/` | API health check |
-| GET | `/api/projects` | Retrieve environmental projects |
+| GET | `/api/users` | List demo users |
+| POST | `/api/users` | Create a demo user |
+| GET | `/api/projects` | List environmental projects |
+| POST | `/api/projects` | Register a project |
+| PUT | `/api/projects/:id/verify` | Mark a pending project as verified |
+| PUT | `/api/projects/:id/issue` | Issue simulated credits for a verified project |
+| PUT | `/api/projects/:id/tokenize` | Create a local token record for issued credits |
 | GET | `/api/stats` | Retrieve dashboard statistics |
-| POST | `/api/projects` | Register a new project |
-| PUT | `/api/projects/:id/verify` | Verify a project |
-| DELETE | `/api/projects/:id` | Delete a project |
+| GET | `/api/marketplace` | List token records with available credits |
+| POST | `/api/marketplace/buy` | Purchase available credits for a demo user |
+| GET | `/api/portfolio?userId=1` | Retrieve a demo user's holdings |
+| GET | `/api/trades?userId=1` | Retrieve a demo user's trade history |
+| POST | `/api/portfolio/retire` | Retire credits owned by a demo user |
+| GET | `/api/retirements?userId=1` | Retrieve a demo user's retirement records |
+| DELETE | `/api/projects/:id` | Delete a project only when it has no protected history |
 
-The backend uses SQLite to store project information.
+### Example retirement request
 
-## 7. Proof-of-Impact Oracle
-
-The proposed Proof-of-Impact Oracle is intended to assess environmental evidence before carbon credits are issued.
-
-Its proposed workflow is:
-
-```text
-Environmental Evidence
-         |
-         v
-Evidence Collection
-         |
-         v
-Integrity and Consistency Checks
-         |
-         v
-Proof-of-Impact Verification
-         |
-         v
-Verification Decision
-         |
-    +----+----+
-    |         |
- VERIFIED   REJECTED
-    |         |
-    v         v
-Credit      No Credit
-Issuance    Issuance
+```json
+{
+  "userId": 1,
+  "tokenId": "CC-1-example",
+  "credits": 2,
+  "reason": "Voluntary retirement"
+}
 ```
 
-The oracle is intended to evaluate evidence integrity, consistency, and sufficiency. Its verification decisions will be connected to smart contract operations in a later development stage.
+The retirement endpoint checks the buyer's portfolio balance, reduces that balance, and creates a retirement record. The project-wide retirement endpoint has been removed so that a buyer cannot retire credits they do not own.
 
-## 8. Expected Outcomes
+The `userId` parameter is a demo selector, not authentication. Do not expose this API as a real financial or environmental-credit service without implementing proper identity, authorization, validation, audit, and operational controls.
 
-CarbonChain aims to provide:
+## 7. Planned Proof-of-Impact Oracle
 
-- Improved transparency in carbon credit management.
-- Traceable carbon credit lifecycle operations.
-- Evidence-based environmental project verification.
-- Reduced opportunities for duplicate credit issuance.
-- Smart-contract-based credit management.
-- A framework for more accountable carbon credit trading.
+The intended Oracle will assess environmental evidence before a project can be approved for credit issuance.
 
-## 9. Project Limitations
+Proposed high-level flow:
 
-The current prototype uses local development infrastructure and test data.
+```text
+Environmental project and evidence
+              |
+              v
+       Evidence collection
+              |
+              v
+   Integrity and consistency checks
+              |
+              v
+    Proof-of-Impact assessment
+              |
+              v
+       Verification decision
+          /         \
+         /           \
+    Accepted        Rejected
+       |                |
+       v                v
+Eligible for        No credit
+credit issuance     issuance
+```
 
-It does not represent a certified carbon registry, independently validated environmental measurement system, or production carbon credit marketplace.
+This is a proposed design, not a description of an implemented Python service. The Oracle still needs to be designed, developed, tested, and connected to the backend.
 
-Actual carbon credit issuance and environmental impact claims require appropriate independent verification and compliance with applicable standards.
+## 8. Planned blockchain integration
+
+The planned blockchain stage may include:
+- Solidity smart contracts for credit lifecycle operations.
+- Contract tests and local development using Hardhat.
+- A suitable test network.
+- Wallet connection through MetaMask.
+- On-chain issuance, transfer, and retirement records.
+- A link between Oracle verification results and contract permissions.
+
+These features must not be described as implemented until the contracts, tests, and integration are present in the repository and working.
+
+## 9. Project limitations and responsible use
+
+CarbonChain is an academic prototype for exploring system design. It does not issue certified carbon credits, independently measure environmental impact, or replace recognized carbon standards and registries.
+
+Real-world credit claims require credible measurement, reporting, independent verification, safeguards against double counting, and compliance with applicable standards and laws.
 
 ## 10. Contributors
 
 - Rushikesh Baganaver
 - Nikhil More
+- Torati Ganga Vinod
 - Mohammad Sahil
 - Samiksha Gawali
-
-## 11. License
-
-This project is currently under development. A license will be added when the project distribution terms are finalized.
 
 ---
 
 **CarbonChain**  
-*Towards transparent, traceable, and accountable carbon credit management.*
+*Towards transparent, traceable, and accountable carbon-credit management.*
