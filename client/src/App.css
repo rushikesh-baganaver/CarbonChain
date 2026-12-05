@@ -161,3 +161,59 @@ main > h2 { text-align: center; margin-bottom: 18px; }
 .project-owner { color: #52605b; font-size: .9rem; overflow-wrap: anywhere; }
 .admin-portfolio-section .stats { margin: 16px 0; }
 .admin-portfolio-section .section-header > div { min-width: 0; }
+
+
+/* App navigation and page layout */
+.main-nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 0 24px;
+  padding: 12px;
+  background: #fff;
+  border: 1px solid #d8dfdc;
+  border-radius: 10px;
+}
+.main-nav button {
+  border: 1px solid #d4ded9;
+  border-radius: 7px;
+  padding: 9px 14px;
+  color: #285342;
+  background: #f4f8f6;
+  font-weight: 600;
+}
+.main-nav button:hover { background: #e8f2ed; }
+.main-nav button.active {
+  color: #fff;
+  border-color: #247454;
+  background: #247454;
+}
+.notification-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px;
+  border: 1px solid #d8dfdc;
+  border-radius: 8px;
+  background: #fff;
+}
+.notification-card.unread { border-left: 5px solid #247454; background: #f5faf7; }
+.notification-card.read { opacity: .82; }
+.notification-card p { margin: 8px 0; line-height: 1.5; }
+.notification-card small { color: #65716d; }
+.notification-card button {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 6px;
+  padding: 8px 12px;
+  color: #fff;
+  background: #356f8d;
+}
+.status.cancelled { background: #fbe8e7; color: #9b302a; }
+@media (max-width: 650px) {
+  .main-nav { justify-content: flex-start; }
+  .main-nav button { flex: 1 1 auto; }
+  .notification-card { flex-direction: column; }
+}
