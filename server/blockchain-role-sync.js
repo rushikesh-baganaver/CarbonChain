@@ -95,4 +95,59 @@ async function prepareContractRoleChange(db, { actorId, targetUserId, permission
   };
 }
 
-module.exports = { ROLE_BY_PERMISSION, encodeRoleCall, prepareContractRoleChange };
+
+async function verifySubmittedRoleTransaction(db, { actorId, transactionHash }, request = rpcRequest) {
+  const hash = String(transactionHash || "").trim();
+  if (!/^0x[a-fA-F0-9]{64}$/.test(hash)) throw new Error("A valid transaction hash is required.");
+  const root = db.prepare("SELECT rootUserId FROM master_admin_guard WHERE id = 1").get();
+  if (!root || Number(root.rootUserId) !== Number(actorId)) throw new Error("Only the protected Master Admin root can record contract role transactions.");
+  const rpcUrl = String(process.env.BLOCKCHAIN_RPC_URL || "").trim();
+  const contractAddress = String(process.env.BLOCKCHAIN_CONTRACT_ADDRESS || "").trim();
+  const chainId = Number(process.env.BLOCKCHAIN_CHAIN_ID);
+  if (!rpcUrl || !/^0x[a-fA-F0-9]{40}$/.test(contractAddress) || !Number.isSafeInteger(chainId) || chainId <= 0) {
+    throw new Error("Blockchain RPC, chain ID and contract address must be configured.");
+  }
+  const actualChain = Number(BigInt(await request(rpcUrl, "eth_chainId")));
+  if (actualChain !== chainId) throw new Error("Configured RPC chain ID does not match.");
+  const tx = await request(rpcUrl, "eth_getTransactionByHash", [hash]);
+  if (!tx) throw new Error("The configured RPC cannot find this transaction yet. Wait briefly and retry.");
+  if (String(tx.hash).toLowerCase() !== hash.toLowerCase() ||
+      String(tx.to || "").toLowerCase() !== contractAddress.toLowerCase() ||
+      String(tx.chainId ? Number(BigInt(tx.chainId)) : chainId) !== String(chainId)) {
+    throw new Error("The transaction hash does not identify a call to the configured CarbonCreditToken contract on the expected chain.");
+  }
+  const from = String(tx.from || "").toLowerCase();
+  const rootWallet = db.prepare("SELECT walletAddress FROM master_admin_wallet_guard WHERE id = 1 AND rootUserId = ?").get(Number(actorId));
+  if (!rootWallet || from !== rootWallet.walletAddress.toLowerCase()) throw new Error("The submitted transaction was not sent by the linked Master Admin root wallet.");
+  const input = String(tx.input || tx.data || "").toLowerCase();
+  const selector = input.slice(0, 10);
+  const action = selector === SELECTORS.grantRole ? "GRANT" : selector === SELECTORS.revokeRole ? "REVOKE" : null;
+  if (!action || input.length !== 4 + 64 * 2 + 64 * 2) throw new Error("The transaction calldata is not a supported grantRole or revokeRole call.");
+  const roleHex = "0x" + input.slice(10, 74);
+  const targetAddress = "0x" + input.slice(98, 138);
+  const knownRoleNames = Object.entries(ROLE_BY_PERMISSION);
+  const rolePermission = [];
+  for (const [permission, roleName] of knownRoleNames) {
+    const expected = await request(rpcUrl, "web3_sha3", ["0x" + Buffer.from(roleName, "utf8").toString("hex")]);
+    if (String(expected).toLowerCase() === roleHex) rolePermission.push(permission);
+  }
+  if (!rolePermission.length) throw new Error("The transaction references a role that is not mapped to CarbonChain application permissions.");
+  const target = db.prepare("SELECT u.id, u.username FROM users u JOIN wallet_accounts w ON w.userId = u.id WHERE lower(w.walletAddress) = ?").get(targetAddress);
+  if (!target) throw new Error("The transaction target wallet is not linked to a CarbonChain account.");
+  const permission = rolePermission[0];
+  const payloadHash = "0x" + crypto.createHash("sha256").update(JSON.stringify({ action, roleHex, target: targetAddress, contractAddress: contractAddress.toLowerCase(), chainId })).digest("hex");
+  return {
+    transactionHash: hash,
+    operation: action === "GRANT" ? "CONTRACT_ROLE_GRANT" : "CONTRACT_ROLE_REVOKE",
+    permission,
+    projectId: null,
+    chainId,
+    fromAddress: from,
+    toAddress: targetAddress,
+    payloadHash,
+    idempotencyKey: "contract-role-" + hash.toLowerCase(),
+    createdBy: Number(actorId)
+  };
+}
+
+module.exports = { ROLE_BY_PERMISSION, encodeRoleCall, prepareContractRoleChange, verifySubmittedRoleTransaction };
