@@ -33,7 +33,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
       - name: Install blockchain dependencies
         working-directory: blockchain
         run: npm install
@@ -58,9 +58,9 @@ jobs:
             server/package-lock.json
             client/package-lock.json
       - name: Install backend dependencies
-        run: npm ci --prefix server
+        run: npm install --prefix server
       - name: Check backend JavaScript syntax
-        run: node --check server/server.js
+        run: node --check server/server.js && node --check server/blockchain.js && node --check server/blockchain-routes.js && npm test --prefix server
       - name: Install frontend dependencies
         run: npm ci --prefix client
       - name: Build frontend
