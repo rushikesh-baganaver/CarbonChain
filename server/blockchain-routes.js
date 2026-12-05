@@ -304,7 +304,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
           db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,estimatedValue,type,paymentStatus,txHash,chainId) VALUES (?,?,?,?,0,?,'SELL','NOT_SETTLED',?,?)").run(p.sellerId,op.tokenId,op.quantity,p.price,total,txHash,verified.chainId);
           db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,estimatedValue,type,paymentStatus,txHash,chainId) VALUES (?,?,?,?,0,?,'BUY','NOT_SETTLED',?,?)").run(p.buyerId,op.tokenId,op.quantity,p.price,total,txHash,verified.chainId);updateOp(ev);
         }else if(op.operationType==="RETIREMENT"){
-          const ev=event(verified,"CreditsRetired",a=>a.holder.toLowerCase()===p.holderAddress.toLowerCase()&&a.tokenId===BigInt(p.onchainTokenId)&&a.amount===BigInt(op.quantity)&&a.reference.toLowerCase()===p.onchainReference.toLowerCase()&&a.retiredBy.toLowerCase()===op.walletAddress.toLowerCase());
+          const ev=event(verified,"CreditsRetired",a=>a.holder.toLowerCase()===p.holderAddress.toLowerCase()&&a.tokenId===BigInt(p.onchainTokenId)&&a.amount===BigInt(op.quantity)&&a.retirementRef.toLowerCase()===p.onchainReference.toLowerCase()&&a.retiredBy.toLowerCase()===op.walletAddress.toLowerCase());
           if(!ev)throw new Error("Expected CreditsRetired event not found.");
           const request=db.prepare("SELECT * FROM retirement_requests WHERE id=?").get(p.requestId);
           if(!request||request.blockchainStatus!=="AWAITING_HOLDER_TRANSACTION")throw new Error("Retirement request is no longer awaiting an on-chain transaction.");
