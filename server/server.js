@@ -378,20 +378,26 @@ app.put("/api/projects/:id", requireAuth, (req, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
-    const project = getOwnedProject(id, req.user.id);
+    const isStaff = ["reviewer", "admin", "master_admin"].includes(req.user.role);
+    const project = isStaff ? db.prepare("SELECT * FROM projects WHERE id = ?").get(id) : getOwnedProject(id, req.user.id);
     if (!project) return res.status(404).json({ message: "Project not found." });
-    if (project.status !== "Pending Verification") return res.status(400).json({ message: "Only pending projects can be edited." });
+    if (!isStaff && project.status !== "Pending Verification") return res.status(403).json({ message: "Users can only edit their own projects while pending verification." });
     const { name, type, location, description, carbonReduction, evidence } = req.body;
     for (const [field, value] of Object.entries({ name, type, location, description, evidence })) {
-      if (typeof value !== "string" || !value.trim()) return res.status(400).json({ message: `${field} is required.` });
+      if (typeof value !== "string" || !value.trim()) return res.status(400).json({ message: field + " is required." });
     }
     const reduction = validPositiveNumber(carbonReduction);
     if (!reduction) return res.status(400).json({ message: "Carbon reduction must be a positive number." });
-    db.prepare("UPDATE projects SET name=?, type=?, location=?, description=?, carbonReduction=?, evidence=?, oracleAssessmentStatus=NULL, oracleAssessmentId=NULL, oracleAssessedAt=NULL WHERE id=? AND ownerId=?").run(name.trim(), type.trim(), location.trim(), description.trim(), reduction, evidence.trim(), id, req.user.id);
-    return res.json({ message: "Project updated. Run evidence screening again.", project: getOwnedProject(id, req.user.id) });
-  } catch (error) {
-    return errorResponse(res, error, "Failed to update project.");
-  }
+    if (Number(project.issuedCredits) > 0 && reduction !== Number(project.carbonReduction)) return res.status(409).json({ message: "Estimated reduction cannot be changed after credits have been issued." });
+    const updated = { name:name.trim(), type:type.trim(), location:location.trim(), description:description.trim(), carbonReduction:reduction, evidence:evidence.trim() };
+    const update = db.transaction(() => {
+      db.prepare("UPDATE projects SET name=?,type=?,location=?,description=?,carbonReduction=?,evidence=?,oracleAssessmentStatus=CASE WHEN status='Pending Verification' THEN NULL ELSE oracleAssessmentStatus END,oracleAssessmentId=CASE WHEN status='Pending Verification' THEN NULL ELSE oracleAssessmentId END,oracleAssessedAt=CASE WHEN status='Pending Verification' THEN NULL ELSE oracleAssessedAt END WHERE id=?")
+        .run(updated.name,updated.type,updated.location,updated.description,reduction,updated.evidence,id);
+      if (isStaff) db.prepare("INSERT INTO project_admin_audit (projectId,adminId,reason,beforeJson,afterJson) VALUES (?,?,?,?,?)").run(id,req.user.id,String(req.body.auditReason || "Administrative project update").trim(),JSON.stringify(project),JSON.stringify(updated));
+    });
+    update();
+    return res.json({ message: isStaff ? "Project updated and recorded in the admin audit log." : "Project updated. Run evidence screening again.", project: db.prepare("SELECT * FROM projects WHERE id=?").get(id) });
+  } catch (error) { return errorResponse(res,error,"Failed to update project."); }
 });
 app.get("/api/projects", requireAuth, (req, res) => {
   try {
@@ -585,24 +591,27 @@ app.put("/api/projects/:id/issue", requireAuth, requireRole("reviewer", "admin",
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
     if (!project) return res.status(404).json({ message: "Project not found." });
     if (project.status !== "Verified") return res.status(400).json({ message: "Only verified projects can issue carbon credits." });
-    db.prepare("UPDATE projects SET status = 'Issued', issuedCredits = ? WHERE id = ?").run(Number(project.carbonReduction), id);
+    const credits = validPositiveNumber(req.body.credits ?? project.carbonReduction);
+    if (!credits) return res.status(400).json({ message: "Enter a valid credit quantity greater than zero." });
+    db.prepare("UPDATE projects SET status = 'Issued', issuedCredits = ? WHERE id = ?").run(credits, id);
     res.json(db.prepare("SELECT * FROM projects WHERE id = ?").get(id));
   } catch (error) {
     return errorResponse(res, error, "Failed to issue carbon credits.");
   }
 });
 
-app.put("/api/projects/:id/tokenize", requireAuth, (req, res) => {
+app.put("/api/projects/:id/tokenize", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => {
   try {
     const id = Number(req.params.id);
-    const project = getOwnedProject(id, req.user.id);
+    const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
     if (!project) return res.status(404).json({ message: "Project not found." });
     if (project.status !== "Issued") return res.status(400).json({ message: "Credits must be issued before tokenization." });
     if (Number(project.tokenizedCredits) > 0) return res.status(400).json({ message: "Project credits are already tokenized." });
     const credits = Number(project.issuedCredits);
-    const tokenId = `CC-${id}-${Date.now()}`;
-    const pricePerCredit = 500;
+    const pricePerCredit = validPositiveNumber(req.body.pricePerCredit);
+    if (!pricePerCredit) return res.status(400).json({ message: "Set a valid initial price per credit." });
+    const tokenId = "CC-" + id + "-" + Date.now();
     const transaction = db.transaction(() => {
       db.prepare(`INSERT INTO carbon_credits (projectId,tokenId,totalCredits,availableCredits,pricePerCredit,status) VALUES (?,?,?,?,?,'Available')`)
         .run(id, tokenId, credits, credits, pricePerCredit);
