@@ -1078,7 +1078,7 @@ function App() {
                                 : "Run Evidence Screening"}
                           </button>}
 
-                          {project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && (currentUser.role === "reviewer" || currentUser.role === "admin") && (
+                          {project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && (["reviewer", "admin", "master_admin"].includes(currentUser.role)) && (
                             <button
                               className="verify-btn"
                               disabled={actionId === `verify-${project.id}`}
@@ -1098,7 +1098,7 @@ function App() {
                         </>
                       )}
 
-                      {(currentUser.role === "reviewer" || currentUser.role === "admin") && project.status === "Verified" && (
+                      {(["reviewer", "admin", "master_admin"].includes(currentUser.role)) && project.status === "Verified" && (
 
                         <button
                           className="issue-btn"
