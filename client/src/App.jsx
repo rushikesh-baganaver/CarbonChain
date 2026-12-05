@@ -24,6 +24,7 @@ function App() {
   });
 
   const [trades, setTrades] = useState([]);
+  const [retirements, setRetirements] = useState([]);
 
   const [showForm, setShowForm] = useState(false);
   const [showMarketplace, setShowMarketplace] = useState(false);
@@ -146,6 +147,25 @@ function App() {
   };
 
   // =====================================================
+  // FETCH RETIREMENT HISTORY
+  // =====================================================
+
+  const fetchRetirements = async () => {
+    try {
+      const response = await fetch(`${API_URL}/retirements?userId=${DEMO_USER_ID}`);
+
+      if (!response.ok) {
+        throw new Error("Failed to fetch retirement history");
+      }
+
+      const data = await response.json();
+      setRetirements(Array.isArray(data.retirements) ? data.retirements : []);
+    } catch (error) {
+      console.error("Error fetching retirement history:", error);
+    }
+  };
+
+  // =====================================================
   // REFRESH EVERYTHING
   // =====================================================
 
@@ -156,6 +176,7 @@ function App() {
       fetchMarketplace(),
       fetchPortfolio(),
       fetchTrades(),
+      fetchRetirements(),
     ]);
 
     setLoading(false);
@@ -1266,6 +1287,62 @@ function App() {
 
           )}
 
+        </section>
+
+        {/* =================================================
+            RETIREMENT HISTORY
+        ================================================= */}
+
+        <section className="project-section">
+          <div className="section-header">
+            <h2>Retirement History</h2>
+            <span className="section-note">
+              Permanent records of credits retired by this demo buyer
+            </span>
+          </div>
+
+          {retirements.length === 0 ? (
+            <div className="empty">
+              <p>No credits have been retired yet.</p>
+            </div>
+          ) : (
+            <div className="project-list">
+              {retirements.map((record) => (
+                <div className="project-card" key={record.id}>
+                  <div className="project-info">
+                    <h3>{record.projectName}</h3>
+                    <p>
+                      <strong>Retirement reference:</strong>{" "}
+                      {record.retirementReference}
+                    </p>
+                    <p>
+                      <strong>Token ID:</strong> {record.tokenId}
+                    </p>
+                    <div className="credit-info">
+                      <span>
+                        Credits retired: <strong>{record.credits}</strong> tCO₂e
+                      </span>
+                      <span>
+                        Retired by: <strong>{record.username}</strong>
+                      </span>
+                      <span>
+                        Date:{" "}
+                        {record.retiredAt
+                          ? new Date(record.retiredAt.replace(" ", "T") + "Z").toLocaleString()
+                          : "Not available"}
+                      </span>
+                      {record.reason && (
+                        <span>
+                          Reason: <strong>{record.reason}</strong>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <span className="status retired">Retired</span>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* =================================================
