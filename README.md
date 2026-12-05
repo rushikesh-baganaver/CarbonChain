@@ -5,7 +5,7 @@ CarbonChain is a student project exploring how environmental projects and carbon
 
 The prototype currently uses a React frontend, an Express backend, and an SQLite database. It supports project registration and management, a simulated carbon-credit lifecycle, a marketplace, demo buyer portfolios, purchases, and retirement records.
 
-> **Important project status:** This is a local development prototype. The current demo user system is not secure authentication. Credit issuance and trading are simulated in SQLite. The initial Python evidence-screening service now exists as a separate prototype. It is not yet connected to the Node.js backend and does not verify real environmental impact. Solidity smart contracts, blockchain transactions, and MetaMask integration are not implemented yet. This prototype is not a certified carbon registry or a production carbon-credit marketplace.
+> **Important project status:** This is a local development prototype. The current demo user system is not secure authentication. Credit issuance and trading are simulated in SQLite. The Python evidence-screening service is connected to the Node.js backend. It performs preliminary completeness checks only and does not verify real environmental impact. Solidity smart contracts, blockchain transactions, and MetaMask integration are not implemented yet. This prototype is not a certified carbon registry or a production carbon-credit marketplace.
 
 ---
 
@@ -50,7 +50,7 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 - Demo account switching in the frontend (not secure authentication).
 - Buyer-owned credit retirement.
 - Retirement ledger with unique retirement references.
-- Project deletion checks that reject deletion when transaction, portfolio, or retirement history exists.
+- Project deletion checks that reject deletion when transaction, portfolio, retirement, or evidence-screening history exists.
 - Database migrations for selected columns from earlier versions.
 
 ### Important limitations
@@ -70,7 +70,7 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 | Backend | Node.js, Express | Implemented |
 | Database | SQLite, better-sqlite3 | Implemented |
 | Version control | Git, GitHub | Used |
-| Evidence-screening service | Python, FastAPI | Initial standalone prototype; not integrated |
+| Evidence-screening service | Python, FastAPI | Integrated preliminary completeness screening |
 | Smart contracts | Solidity | Planned |
 | Blockchain development | Hardhat | Planned |
 | Wallet connection | MetaMask | Planned |
@@ -100,7 +100,7 @@ CarbonChain/
 └── package-lock.json
 ```
 
-The standalone Python evidence-screening prototype is in `oracle/`. It is not yet integrated with the Express backend. The Solidity contract folder will be added when blockchain development begins.
+The Python evidence-screening service is in `oracle/` and is called by the Express backend. The Solidity contract folder will be added when blockchain development begins.
 
 ## 5. Run the project locally
 
@@ -165,7 +165,9 @@ Keep both terminals running while using the application.
 | POST | `/api/users` | Create a demo user |
 | GET | `/api/projects` | List environmental projects |
 | POST | `/api/projects` | Register a project |
-| POST | `/api/projects/:id/assess` | Send project information to the Python completeness-screening service |\n| GET | `/api/projects/:id/assessments` | Retrieve stored screening history for a project |\n| PUT | `/api/projects/:id/verify` | Record manual human approval after a passing screening |
+| POST | `/api/projects/:id/assess` | Send project information to the Python completeness-screening service |
+| GET | `/api/projects/:id/assessments` | Retrieve stored screening history for a project |
+| PUT | `/api/projects/:id/verify` | Record manual human approval after a passing screening |
 | PUT | `/api/projects/:id/issue` | Issue simulated credits for a verified project |
 | PUT | `/api/projects/:id/tokenize` | Create a local token record for issued credits |
 | GET | `/api/stats` | Retrieve dashboard statistics |
