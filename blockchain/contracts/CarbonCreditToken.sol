@@ -99,10 +99,8 @@ contract CarbonCreditToken is ERC1155, AccessControl, Pausable {
 
     function acceptMasterAdmin() external {
         if (msg.sender != pendingMasterAdmin) revert InvalidMasterAdmin();
-        address previousMasterAdmin = msg.sender == address(0) ? address(0) : getRoleMemberPlaceholder();
-        // The current root is the sole account holding DEFAULT_ADMIN_ROLE.
-        // AccessControl does not enumerate members, so the previous root is
-        // supplied by the pending handoff record below.
+        address previousMasterAdmin = _previousMasterAdminForTransfer;
+        if (previousMasterAdmin == address(0)) revert InvalidMasterAdmin();
         _completeMasterAdminTransfer(previousMasterAdmin, msg.sender);
     }
 
@@ -116,9 +114,6 @@ contract CarbonCreditToken is ERC1155, AccessControl, Pausable {
         emit MasterAdminTransferred(previousMasterAdmin, newMasterAdmin);
     }
 
-    function getRoleMemberPlaceholder() private view returns (address) {
-        return _previousMasterAdminForTransfer;
-    }
 
     function _update(address from, address to, uint256[] memory ids, uint256[] memory values)
         internal
