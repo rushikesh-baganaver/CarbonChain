@@ -8,6 +8,7 @@ require("dotenv").config();
 const { getBlockchainStatus } = require("./blockchain");
 const { prepareContractRoleChange, verifySubmittedRoleTransaction } = require("./blockchain-role-sync");
 const { prepareProjectRegistration, verifyProjectRegistrationTransaction } = require("./blockchain-project-registration");
+const { prepareProjectVerification, prepareCreditIssuance, verifyLifecycleTransaction, confirmLifecycleTransaction } = require("./blockchain-project-lifecycle");
 const { createBlockchainTransactionTable, createTransactionIntent, transitionTransaction, listBlockchainTransactions } = require("./blockchain-transactions");
 const { reconcileSubmittedTransactions } = require("./blockchain-reconciliation");
 const {
@@ -77,6 +78,14 @@ addColumnIfMissing("projects", "blockchainProjectRef", "TEXT");
 addColumnIfMissing("projects", "blockchainRegistrationStatus", "TEXT");
 addColumnIfMissing("projects", "blockchainRegistrationTx", "TEXT");
 addColumnIfMissing("projects", "blockchainTokenId", "TEXT");
+addColumnIfMissing("projects", "blockchainVerificationStatus", "TEXT");
+addColumnIfMissing("projects", "blockchainVerificationHash", "TEXT");
+addColumnIfMissing("projects", "blockchainVerificationTx", "TEXT");
+addColumnIfMissing("projects", "blockchainIssuanceStatus", "TEXT");
+addColumnIfMissing("projects", "blockchainIssuanceTx", "TEXT");
+addColumnIfMissing("projects", "blockchainIssuanceRef", "TEXT");
+addColumnIfMissing("projects", "blockchainIssuanceRecipient", "TEXT");
+addColumnIfMissing("projects", "blockchainIssuanceAmount", "TEXT");
 
 db.prepare(`
   CREATE TABLE IF NOT EXISTS oracle_assessments (
@@ -130,6 +139,7 @@ createBlockchainGovernanceTables(db);
 establishMasterAdminRoot(db);
 createWalletTables(db);
 db.exec("CREATE TABLE IF NOT EXISTS blockchain_project_registration_intents (id INTEGER PRIMARY KEY AUTOINCREMENT, projectId INTEGER NOT NULL, actorId INTEGER NOT NULL, projectRef TEXT NOT NULL, metadataURI TEXT NOT NULL, fromAddress TEXT NOT NULL, chainId INTEGER NOT NULL, contractAddress TEXT NOT NULL, calldata TEXT NOT NULL, payloadHash TEXT NOT NULL, status TEXT NOT NULL DEFAULT \"PREPARED\", createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(projectId) REFERENCES projects(id), FOREIGN KEY(actorId) REFERENCES users(id))");
+db.exec("CREATE TABLE IF NOT EXISTS blockchain_project_lifecycle_intents (id INTEGER PRIMARY KEY AUTOINCREMENT, projectId INTEGER NOT NULL, actorId INTEGER NOT NULL, operation TEXT NOT NULL, projectRef TEXT NOT NULL, referenceHash TEXT, recipient TEXT, amount TEXT, fromAddress TEXT NOT NULL, chainId INTEGER NOT NULL, contractAddress TEXT NOT NULL, calldata TEXT NOT NULL, payloadHash TEXT NOT NULL, status TEXT NOT NULL DEFAULT \"PREPARED\", createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(projectId) REFERENCES projects(id), FOREIGN KEY(actorId) REFERENCES users(id))");
 // Carbon credit tokens
 
 db.prepare(`
@@ -816,6 +826,53 @@ app.get("/api/projects/:id/blockchain-registration/status", requireAuth, async (
   } catch (error) { return res.status(503).json({ message:error.message || "Unable to read blockchain registration status." }); }
 });
 
+app.post("/api/projects/:id/blockchain-verification/prepare", requireAuth, async (req,res) => {
+  try {
+    const projectId=Number(req.params.id);
+    if(!Number.isSafeInteger(projectId)||projectId<=0) return res.status(400).json({message:"Invalid project ID."});
+    const prepared=await prepareProjectVerification(db,{actorId:req.user.id,projectId});
+    const result=db.prepare("INSERT INTO blockchain_project_lifecycle_intents (projectId,actorId,operation,projectRef,referenceHash,fromAddress,chainId,contractAddress,calldata,payloadHash) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .run(projectId,req.user.id,prepared.operation,prepared.projectRef,prepared.verificationHash,prepared.from,prepared.chainId,prepared.contractAddress,prepared.data,prepared.payloadHash);
+    return res.json({message:"Verification transaction prepared. Review and sign it in MetaMask.",intentId:result.lastInsertRowid,transaction:prepared});
+  } catch(error) { return res.status(400).json({message:error.message}); }
+});
+app.post("/api/projects/:id/blockchain-verification/submitted", requireAuth, async (req,res) => {
+  try {
+    const projectId=Number(req.params.id);
+    if(!Number.isSafeInteger(projectId)||projectId<=0) return res.status(400).json({message:"Invalid project ID."});
+    const verified=await verifyLifecycleTransaction(db,{actorId:req.user.id,projectId,transactionHash:req.body.transactionHash,operation:"PROJECT_VERIFICATION"});
+    const intent=createTransactionIntent(db,{...verified,projectId,operation:verified.operation});
+    const transaction=intent.transaction.status==="PENDING"?transitionTransaction(db,intent.transaction.id,"SUBMITTED",{transactionHash:verified.transactionHash}):intent.transaction;
+    db.prepare("UPDATE blockchain_project_lifecycle_intents SET status='SUBMITTED' WHERE id=? AND status='PREPARED'").run(verified.intentId);
+    db.prepare("UPDATE projects SET blockchainVerificationStatus='SUBMITTED',blockchainVerificationHash=? WHERE id=?").run(db.prepare("SELECT referenceHash FROM blockchain_project_lifecycle_intents WHERE id=?").get(verified.intentId).referenceHash,projectId);
+    return res.status(201).json({message:"Verification transaction submitted and recorded. Project status will change only after a valid confirmed contract event.",transaction});
+  } catch(error) { return res.status(400).json({message:error.message}); }
+});
+app.post("/api/projects/:id/blockchain-issuance/prepare", requireAuth, async (req,res) => {
+  try {
+    const projectId=Number(req.params.id);
+    if(!Number.isSafeInteger(projectId)||projectId<=0) return res.status(400).json({message:"Invalid project ID."});
+    const prepared=await prepareCreditIssuance(db,{actorId:req.user.id,projectId,amount:req.body.amount});
+    const result=db.prepare("INSERT INTO blockchain_project_lifecycle_intents (projectId,actorId,operation,projectRef,referenceHash,recipient,amount,fromAddress,chainId,contractAddress,calldata,payloadHash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run(projectId,req.user.id,prepared.operation,prepared.projectRef,prepared.issuanceRef,prepared.recipient,prepared.amount,prepared.from,prepared.chainId,prepared.contractAddress,prepared.data,prepared.payloadHash);
+    return res.json({message:"Credit issuance prepared. Review and sign it in MetaMask.",intentId:result.lastInsertRowid,transaction:prepared});
+  } catch(error) { return res.status(400).json({message:error.message}); }
+});
+app.post("/api/projects/:id/blockchain-issuance/submitted", requireAuth, async (req,res) => {
+  try {
+    const projectId=Number(req.params.id);
+    if(!Number.isSafeInteger(projectId)||projectId<=0) return res.status(400).json({message:"Invalid project ID."});
+    const verified=await verifyLifecycleTransaction(db,{actorId:req.user.id,projectId,transactionHash:req.body.transactionHash,operation:"CREDIT_ISSUANCE"});
+    const intent=createTransactionIntent(db,{...verified,projectId,operation:verified.operation});
+    const transaction=intent.transaction.status==="PENDING"?transitionTransaction(db,intent.transaction.id,"SUBMITTED",{transactionHash:verified.transactionHash}):intent.transaction;
+    db.prepare("UPDATE blockchain_project_lifecycle_intents SET status='SUBMITTED' WHERE id=? AND status='PREPARED'").run(verified.intentId);
+    const prepared=db.prepare("SELECT referenceHash,recipient,amount FROM blockchain_project_lifecycle_intents WHERE id=?").get(verified.intentId);
+    db.prepare("UPDATE projects SET blockchainIssuanceStatus='SUBMITTED',blockchainIssuanceRef=?,blockchainIssuanceRecipient=?,blockchainIssuanceAmount=? WHERE id=?")
+      .run(prepared.referenceHash,prepared.recipient,prepared.amount,projectId);
+    return res.status(201).json({message:"Issuance transaction submitted and recorded. Credits enter the application ledger only after a valid confirmed CreditsIssued event.",transaction});
+  } catch(error) { return res.status(400).json({message:error.message}); }
+});
+
 app.post("/api/projects", requireAuth, (req, res) => {
   try {
     const { name, type, location, description, carbonReduction, evidence } = req.body;
@@ -947,7 +1004,7 @@ app.get("/api/projects/:id/assessments", requireAuth, (req, res) => {
   }
 });
 
-app.put("/api/projects/:id/verify", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => {
+app.put("/api/projects/:id/verify", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => { return res.status(410).json({ message: "Project verification now requires the on-chain MetaMask workflow. Use the Prepare Blockchain Verification action." }); /* legacy DB-only transition disabled */
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
@@ -966,7 +1023,7 @@ app.put("/api/projects/:id/verify", requireAuth, requireRole("reviewer", "admin"
   }
 });
 
-app.put("/api/projects/:id/issue", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => {
+app.put("/api/projects/:id/issue", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => { return res.status(410).json({ message: "Credit issuance now requires the on-chain MetaMask workflow. Use the Prepare Blockchain Issuance action." }); /* legacy DB-only transition disabled */
   try {
     const id = Number(req.params.id);
     const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
