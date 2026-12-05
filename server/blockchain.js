@@ -52,6 +52,17 @@ async function getBlockchainStatus() {
     status.message = "Blockchain is enabled but BLOCKCHAIN_RPC_URL is not configured.";
     return status;
   }
+  let parsedRpcUrl;
+  try {
+    parsedRpcUrl = new URL(rpcUrl);
+  } catch {
+    status.message = "BLOCKCHAIN_RPC_URL must be a valid HTTP or HTTPS URL.";
+    return status;
+  }
+  if (!["http:", "https:"].includes(parsedRpcUrl.protocol)) {
+    status.message = "BLOCKCHAIN_RPC_URL must use HTTP or HTTPS.";
+    return status;
+  }
   if (contractAddress && !status.contractConfigured) {
     status.message = "BLOCKCHAIN_CONTRACT_ADDRESS is not a valid EVM address.";
     return status;
@@ -61,10 +72,19 @@ async function getBlockchainStatus() {
     rpcRequest(rpcUrl, "eth_chainId"),
     rpcRequest(rpcUrl, "eth_blockNumber")
   ]);
+  if (!/^0x[0-9a-f]+$/i.test(String(chainIdHex)) || !/^0x[0-9a-f]+$/i.test(String(blockNumberHex))) {
+    status.message = "RPC returned an invalid chain ID or block number.";
+    return status;
+  }
   const chainId = Number.parseInt(chainIdHex, 16);
+  const blockNumber = Number.parseInt(blockNumberHex, 16);
+  if (!Number.isSafeInteger(chainId) || !Number.isSafeInteger(blockNumber)) {
+    status.message = "RPC returned a chain ID or block number outside the supported numeric range.";
+    return status;
+  }
   status.connected = true;
   status.chainId = chainId;
-  status.blockNumber = Number.parseInt(blockNumberHex, 16);
+  status.blockNumber = blockNumber;
   status.network = chainId === 31337 ? "hardhat-local" :
     chainId === 11155111 ? "sepolia" : "evm-network";
   if (expectedChainId && Number(expectedChainId) !== chainId) {
