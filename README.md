@@ -3,7 +3,7 @@
 
 CarbonChain is a student project exploring how environmental projects and carbon credits could be managed through a transparent digital workflow.
 
-The prototype currently uses a React frontend, an Express backend, and an SQLite database. It supports account registration and login, user-owned project registration and editing, preliminary Python evidence screening, reviewer-gated approval and issuance, a simulated carbon-credit marketplace, buyer portfolios, purchases, and retirement records.
+The prototype currently uses a React frontend, an Express backend, and an SQLite database. It supports account registration and login, user-owned project registration and editing, preliminary Python evidence screening, reviewer-gated approval and issuance, a simulated carbon-credit marketplace, buyer portfolios, purchases, administrator-reviewed retirement requests, and retirement records.
 
 > **Important project status:** This is a local development prototype. Email/password accounts and server-side sessions are implemented, with passwords hashed using Node.js scrypt and session tokens stored hashed in SQLite. The frontend currently stores the bearer token in browser local storage, so this is not production-grade authentication. Credit issuance and trading are simulated in SQLite. The Python service performs preliminary completeness checks only and does not verify real environmental impact. Solidity smart contracts, blockchain transactions, email verification, password reset, and MetaMask integration are not implemented. This is not a certified carbon registry or production carbon-credit marketplace.
 
@@ -204,11 +204,11 @@ Keep both terminals running while using the application.
 | GET | `/api/admin/portfolio` | View platform-wide credit holdings (admin/master administrator only) |
 | GET | `/api/projects` | List projects owned by the signed-in user (reviewers/admins can view all) |
 | POST | `/api/projects` | Register a project for the signed-in user |
-| PUT | `/api/projects/:id` | Edit an owned project while it is pending; clears the latest screening status but preserves assessment history |
+| PUT | `/api/projects/:id` | Users edit their own pending projects; staff can edit any project and create an administrative audit record |
 | POST | `/api/projects/:id/assess` | Send project information to the Python completeness-screening service |
 | GET | `/api/projects/:id/assessments` | Retrieve stored screening history for a project |
 | PUT | `/api/projects/:id/verify` | Reviewer/admin approval after a passing screening |
-| PUT | `/api/projects/:id/issue` | Reviewer/admin issuance of simulated credits for a verified project |
+| PUT | `/api/projects/:id/issue` | Reviewer/admin issuance of an administrator-approved quantity of simulated credits |
 | PUT | `/api/projects/:id/tokenize` | Admin tokenization with required initial price per credit |
 | PATCH | `/api/credits/:tokenId/price` | Change a credit price (admin/reviewer/master administrator only) |
 | GET | `/api/credits/:tokenId/price-history` | View the recorded price-change history |
@@ -234,7 +234,7 @@ Keep both terminals running while using the application.
 }
 ```
 
-Send the session token in the `Authorization: Bearer <token>` header. The server derives the user identity from the session rather than trusting a client-supplied `userId`. The retirement endpoint checks the signed-in buyer's portfolio balance, reduces that balance, and creates a retirement record.
+Send the session token in the `Authorization: Bearer <token>` header. The server derives the user identity from the session rather than trusting a client-supplied `userId`. A retirement request checks the signed-in buyer's portfolio balance but does not immediately reduce it. An administrator must approve the request; only then are credits deducted and a permanent retirement record created. Rejected requests leave the buyer's portfolio unchanged.
 
 ## 7. Python evidence-screening service
 
