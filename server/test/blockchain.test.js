@@ -26,6 +26,7 @@ test("wallet signature verification recovers the signing address", async () => {
 test("transaction encoders produce calldata for the intended contract methods", () => {
   const address = "0x0000000000000000000000000000000000000001";
   const reference = "0x"+"11".repeat(32);
+  assert.equal(chain.iface.parseTransaction({data:chain.encodeIssuanceCap(1,10)}).name,"setProjectIssuanceCap");
   assert.equal(chain.iface.parseTransaction({data:chain.encodeIssuance(address,1,10)}).name,"issueCredits");
   assert.equal(chain.iface.parseTransaction({data:chain.encodeRetirement(1,2,reference)}).name,"retireCredits");
   assert.equal(chain.iface.parseTransaction({data:chain.encodeTransfer(address,address,1,2)}).name,"safeTransferFrom");
