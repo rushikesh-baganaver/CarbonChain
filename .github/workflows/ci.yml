@@ -63,3 +63,5 @@ jobs:
         run: npm run compile
       - name: Run smart contract tests
         run: npm test
+      - name: Run local end-to-end blockchain demo
+        run: npm run demo
