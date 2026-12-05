@@ -122,4 +122,46 @@ async function verifyLifecycleTransaction(db,{actorId,projectId,transactionHash,
   if(operation==="CREDIT_ISSUANCE"&&project.status!=="Verified") throw new Error("Project is no longer in the verified state.");
   return {transactionHash:hash,operation,projectId:Number(projectId),chainId:ctx.chainId,fromAddress:pending.fromAddress,toAddress:pending.contractAddress,amount:pending.amount||null,payloadHash:pending.payloadHash,idempotencyKey:"carbonchain-"+operation.toLowerCase()+"-"+projectId+"-"+hash.toLowerCase(),createdBy:Number(actorId),intentId:Number(pending.id)};
 }
-module.exports={prepareProjectVerification,prepareCreditIssuance,verifyLifecycleTransaction,readProject,selector};
+
+async function confirmLifecycleTransaction(db,transaction,receipt,request=rpcRequest) {
+  const project=db.prepare("SELECT * FROM projects WHERE id=?").get(Number(transaction.projectId));
+  if(!project) throw new Error("Project linked to this blockchain transaction no longer exists.");
+  const expectedContract=String(process.env.BLOCKCHAIN_CONTRACT_ADDRESS||"").toLowerCase();
+  const logs=Array.isArray(receipt.logs)?receipt.logs:[];
+  const signature=transaction.operation==="PROJECT_VERIFICATION"
+    ?"ProjectVerificationRecorded(bytes32,bytes32,address)"
+    :"CreditsIssued(bytes32,uint256,address,uint256,bytes32)";
+  const topic0=await request(String(process.env.BLOCKCHAIN_RPC_URL||""),"web3_sha3",["0x"+Buffer.from(signature).toString("hex")]);
+  const event=logs.find(log=>String(log.address||"").toLowerCase()===expectedContract&&Array.isArray(log.topics)&&String(log.topics[0]).toLowerCase()===String(topic0).toLowerCase());
+  if(!event) throw new Error("Successful receipt did not contain the expected CarbonChain contract event. Ledger remains submitted for investigation.");
+  if(transaction.operation==="PROJECT_VERIFICATION") {
+    const verificationHash=String(event.topics[2]||"").toLowerCase();
+    const verifier="0x"+String(event.topics[3]||"").slice(-40).toLowerCase();
+    if(String(event.topics[1]||"").toLowerCase()!==(project.blockchainProjectRef||"").toLowerCase()||
+       verificationHash!==(project.blockchainVerificationHash||"").toLowerCase()||
+       verifier!==String(transaction.fromAddress||"").toLowerCase()) throw new Error("Verification event does not match the prepared project, hash or reviewer wallet.");
+    db.prepare("UPDATE projects SET status='Verified',blockchainVerificationStatus='CONFIRMED',blockchainVerificationTx=? WHERE id=?")
+      .run(transaction.transactionHash,project.id);
+    return {verified:true};
+  }
+  if(transaction.operation==="CREDIT_ISSUANCE") {
+    const topics=event.topics;
+    const projectRef=String(topics[1]||"").toLowerCase();
+    const tokenId=BigInt(topics[2]||"0x0");
+    const recipient="0x"+String(topics[3]||"").slice(-40).toLowerCase();
+    const data=String(event.data||"").replace(/^0x/,"");
+    if(data.length!==128) throw new Error("CreditsIssued event data has an unexpected ABI length.");
+    const amount=BigInt("0x"+data.slice(0,64));
+    const issuanceRef="0x"+data.slice(64).toLowerCase();
+    if(projectRef!==(project.blockchainProjectRef||"").toLowerCase()||
+       tokenId.toString()!==String(project.blockchainTokenId)||
+       recipient!==String(project.blockchainIssuanceRecipient||"").toLowerCase()||
+       amount.toString()!==String(project.blockchainIssuanceAmount)||
+       issuanceRef!==(project.blockchainIssuanceRef||"").toLowerCase()) throw new Error("CreditsIssued event does not match the prepared project issuance.");
+    db.prepare("UPDATE projects SET status='Issued',issuedCredits=?,blockchainIssuanceStatus='CONFIRMED',blockchainIssuanceTx=? WHERE id=?")
+      .run(Number(amount),transaction.transactionHash,project.id);
+    return {issued:true,amount:amount.toString(),tokenId:tokenId.toString(),recipient};
+  }
+  throw new Error("Unsupported project lifecycle transaction operation.");
+}
+\nmodule.exports={prepareProjectVerification,prepareCreditIssuance,verifyLifecycleTransaction,readProject,selector,confirmLifecycleTransaction};
