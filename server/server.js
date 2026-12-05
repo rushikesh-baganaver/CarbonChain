@@ -344,17 +344,19 @@ app.get("/api/projects", requireAuth, (req, res) => {
   }
 });
 
-app.get("/api/stats", (req, res) => {
+app.get("/api/stats", requireAuth, (req, res) => {
   try {
-    const stats = db.prepare(`
+    const isReviewer = ["reviewer", "admin"].includes(req.user.role);
+    const query = `
       SELECT
         COALESCE(SUM(CASE WHEN status IN ('Verified','Issued','Tokenized','Retired') THEN carbonReduction ELSE 0 END), 0) AS totalCarbonCredits,
         SUM(CASE WHEN status IN ('Verified','Issued','Tokenized','Retired') THEN 1 ELSE 0 END) AS verifiedProjects,
         COALESCE(SUM(issuedCredits), 0) AS creditsIssued,
         COALESCE(SUM(retiredCredits), 0) AS creditsRetired,
         COALESCE(SUM(tokenizedCredits), 0) AS tokenizedCredits
-      FROM projects
-    `).get();
+      FROM projects ${isReviewer ? "" : "WHERE ownerId = ?"}
+    `;
+    const stats = isReviewer ? db.prepare(query).get() : db.prepare(query).get(req.user.id);
     res.json({ ...stats, verifiedProjects: stats.verifiedProjects || 0 });
   } catch (error) {
     return errorResponse(res, error, "Failed to fetch dashboard statistics.");
