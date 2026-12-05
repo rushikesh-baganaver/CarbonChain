@@ -70,6 +70,7 @@ async function verifyProjectRegistrationTransaction(db, { actorId, projectId, tr
   const rpcUrl = String(process.env.BLOCKCHAIN_RPC_URL || "").trim();
   const chainId = Number(process.env.BLOCKCHAIN_CHAIN_ID);
   const contractAddress = String(process.env.BLOCKCHAIN_CONTRACT_ADDRESS || "").trim();
+  if (chainId !== Number(pending.chainId) || contractAddress.toLowerCase() !== pending.contractAddress.toLowerCase()) throw new Error("Blockchain configuration changed after this transaction was prepared. Prepare a new transaction.");
   if (Number(BigInt(await request(rpcUrl,"eth_chainId"))) !== chainId) throw new Error("Configured RPC chain ID does not match.");
   const tx = await request(rpcUrl,"eth_getTransactionByHash",[hash]);
   if (!tx) throw new Error("RPC cannot find this transaction yet. Wait briefly and retry.");
