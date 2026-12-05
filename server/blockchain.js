@@ -17,6 +17,8 @@ const ABI = [
   "function knownProjectToken(uint256 id) view returns (bool)",
   "function setOperationalRole(address account,bytes32 role,bool enabled)",
   "function issueCredits(address recipient,uint256 tokenId,uint256 amount)",
+  "function issuanceCap(uint256 tokenId) view returns (uint256)",
+  "function setProjectIssuanceCap(uint256 tokenId,uint256 cap)",
   "function retireCredits(uint256 tokenId,uint256 amount,bytes32 retirementRef)",
   "function safeTransferFrom(address from,address to,uint256 id,uint256 amount,bytes data)",
   "function transferCreditsFrom(address holder,address recipient,uint256 tokenId,uint256 amount)",
@@ -27,6 +29,7 @@ const ABI = [
   "function unpausePlatform()",
   "function paused() view returns (bool)",
   "event OperationalRoleUpdated(address indexed account,bytes32 indexed role,bool enabled,address indexed changedBy)",
+  "event ProjectIssuanceCapSet(uint256 indexed tokenId,uint256 cap,address indexed changedBy)",
   "event CreditsIssued(address indexed recipient,uint256 indexed tokenId,uint256 amount,address indexed issuedBy)",
   "event CreditsRetired(address indexed holder,uint256 indexed tokenId,uint256 amount,bytes32 indexed retirementRef,address retiredBy)",
   "event TransferSingle(address indexed operator,address indexed from,address indexed to,uint256 id,uint256 value)",
@@ -116,6 +119,10 @@ function encodeRoleUpdate(address, roleName, enabled) {
   return iface.encodeFunctionData("setOperationalRole", [normalizeAddress(address), ROLE_HASHES[roleName], Boolean(enabled)]);
 }
 
+function encodeIssuanceCap(tokenId, cap) {
+  return iface.encodeFunctionData("setProjectIssuanceCap", [BigInt(tokenId), BigInt(cap)]);
+}
+
 function encodeIssuance(recipient, tokenId, amount) {
   return iface.encodeFunctionData("issueCredits", [normalizeAddress(recipient), BigInt(tokenId), BigInt(amount)]);
 }
@@ -164,6 +171,6 @@ async function verifyTransactionReceipt(txHash) {
 
 module.exports = {
   ABI, ROLE_NAMES, ROLE_HASHES, iface, config, getStatus, assertReady, getContract,
-  normalizeAddress, verifyWalletMessage, hasRole, encodeRoleUpdate, encodeIssuance,
+  normalizeAddress, verifyWalletMessage, hasRole, encodeRoleUpdate, encodeIssuance, encodeIssuanceCap,
   encodeRetirement, encodeTransfer, encodeDelegatedTransfer, encodeDelegatedRetirement, encodeApproval, verifyTransactionReceipt
 };
