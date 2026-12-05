@@ -43,6 +43,13 @@ test("establishes one immutable Master Admin root", () => {
   db.close();
 });
 
+test("halts startup when more than one Master Admin root is present", () => {
+  const db = setup();
+  db.prepare("INSERT INTO users VALUES (5,'rogue-root','rogue@example.test','master_admin')").run();
+  assert.throws(() => establishMasterAdminRoot(db), /Multiple Master Admin accounts/);
+  db.close();
+});
+
 test("Master Admin has every blockchain permission without a delegation", () => {
   const db = setup();
   for (const permission of PERMISSIONS) assert.equal(hasBlockchainPermission(db, 1, permission), true);
