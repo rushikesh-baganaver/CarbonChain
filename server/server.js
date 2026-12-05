@@ -615,6 +615,8 @@ app.put("/api/projects/:id/tokenize", requireAuth, requireRole("reviewer", "admi
     const transaction = db.transaction(() => {
       db.prepare(`INSERT INTO carbon_credits (projectId,tokenId,totalCredits,availableCredits,pricePerCredit,status) VALUES (?,?,?,?,?,'Available')`)
         .run(id, tokenId, credits, credits, pricePerCredit);
+      db.prepare("INSERT INTO credit_price_history (tokenId,oldPrice,newPrice,changedBy,reason) VALUES (?,?,?,?,?)")
+        .run(tokenId, 0, pricePerCredit, req.user.id, "Initial administrator-set marketplace price");
       db.prepare("UPDATE projects SET status = 'Tokenized', tokenizedCredits = ? WHERE id = ?").run(credits, id);
     });
     transaction();
