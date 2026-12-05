@@ -136,6 +136,23 @@ db.prepare(`
 addColumnIfMissing("portfolio", "userId", "INTEGER REFERENCES users(id)");
 addColumnIfMissing("trades", "userId", "INTEGER REFERENCES users(id)");
 
+// The unpurchased balance belongs to the user who registered the project.
+// Backfill seller inventory for tokens created before ownership-aware trading.
+db.prepare(`
+  INSERT INTO portfolio (userId,tokenId,creditsOwned,totalSpent)
+  SELECT COALESCE(p.ownerId, (SELECT id FROM users WHERE role = 'master_admin' ORDER BY id LIMIT 1)),
+         c.tokenId,c.availableCredits,0
+  FROM carbon_credits c
+  JOIN projects p ON p.id = c.projectId
+  WHERE c.availableCredits > 0
+    AND COALESCE(p.ownerId, (SELECT id FROM users WHERE role = 'master_admin' ORDER BY id LIMIT 1)) IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM portfolio pf
+      WHERE pf.userId = COALESCE(p.ownerId, (SELECT id FROM users WHERE role = 'master_admin' ORDER BY id LIMIT 1))
+        AND pf.tokenId = c.tokenId
+    )
+`).run();
+
 // Existing records created before user accounts belonged to the original demo buyer.
 db.prepare("UPDATE portfolio SET userId = 1 WHERE userId IS NULL").run();
 db.prepare("UPDATE trades SET userId = 1 WHERE userId IS NULL").run();
@@ -617,6 +634,9 @@ app.put("/api/projects/:id/tokenize", requireAuth, requireRole("reviewer", "admi
         .run(id, tokenId, credits, credits, pricePerCredit);
       db.prepare("INSERT INTO credit_price_history (tokenId,oldPrice,newPrice,changedBy,reason) VALUES (?,?,?,?,?)")
         .run(tokenId, 0, pricePerCredit, req.user.id, "Initial administrator-set marketplace price");
+      const sellerId = project.ownerId || req.user.id;
+      db.prepare("INSERT INTO portfolio (userId,tokenId,creditsOwned,totalSpent) VALUES (?,?,?,0)")
+        .run(sellerId, tokenId, credits);
       db.prepare("UPDATE projects SET status = 'Tokenized', tokenizedCredits = ? WHERE id = ?").run(credits, id);
     });
     transaction();
@@ -651,29 +671,48 @@ app.post("/api/marketplace/buy", requireAuth, (req, res) => {
     if (!tokenId) return res.status(400).json({ message: "Token ID is required." });
     if (!quantity) return res.status(400).json({ message: "Credit quantity must be positive." });
 
-    const token = db.prepare("SELECT * FROM carbon_credits WHERE tokenId = ?").get(tokenId);
+    const token = db.prepare(`
+      SELECT c.*,p.ownerId AS projectOwnerId
+      FROM carbon_credits c JOIN projects p ON p.id = c.projectId
+      WHERE c.tokenId = ?
+    `).get(tokenId);
     if (!token) return res.status(404).json({ message: "Carbon token not found." });
     if (quantity > Number(token.availableCredits)) return res.status(400).json({ message: "Not enough credits available." });
 
+    const sellerId = token.projectOwnerId || db.prepare("SELECT id FROM users WHERE role = 'master_admin' ORDER BY id LIMIT 1").get()?.id;
+    if (!sellerId) return res.status(409).json({ message: "This listing has no assigned seller account. Ask an administrator to review the project owner." });
+    if (Number(sellerId) === Number(user.id)) return res.status(400).json({ message: "You cannot purchase credits from your own project listing." });
+
     const totalAmount = quantity * Number(token.pricePerCredit);
     const purchase = db.transaction(() => {
+      const sellerHolding = db.prepare("SELECT * FROM portfolio WHERE userId = ? AND tokenId = ?").get(sellerId, tokenId);
+      if (!sellerHolding || Number(sellerHolding.creditsOwned) < quantity) {
+        throw new Error("Seller inventory is lower than the marketplace balance. Ask an administrator to reconcile this listing.");
+      }
+
       const update = db.prepare(`UPDATE carbon_credits SET availableCredits = availableCredits - ? WHERE tokenId = ? AND availableCredits >= ?`)
         .run(quantity, tokenId, quantity);
       if (update.changes !== 1) throw new Error("Not enough credits available.");
 
-      const holding = db.prepare("SELECT * FROM portfolio WHERE userId = ? AND tokenId = ?").get(user.id, tokenId);
-      if (holding) {
+      db.prepare("UPDATE portfolio SET creditsOwned = creditsOwned - ? WHERE id = ?")
+        .run(quantity, sellerHolding.id);
+
+      const buyerHolding = db.prepare("SELECT * FROM portfolio WHERE userId = ? AND tokenId = ?").get(user.id, tokenId);
+      if (buyerHolding) {
         db.prepare("UPDATE portfolio SET creditsOwned = creditsOwned + ?, totalSpent = totalSpent + ? WHERE id = ?")
-          .run(quantity, totalAmount, holding.id);
+          .run(quantity, totalAmount, buyerHolding.id);
       } else {
         db.prepare("INSERT INTO portfolio (userId,tokenId,creditsOwned,totalSpent) VALUES (?,?,?,?)")
           .run(user.id, tokenId, quantity, totalAmount);
       }
+
+      db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,type) VALUES (?,?,?,?,?,'SELL')")
+        .run(sellerId, tokenId, quantity, token.pricePerCredit, totalAmount);
       db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,type) VALUES (?,?,?,?,?,'BUY')")
         .run(user.id, tokenId, quantity, token.pricePerCredit, totalAmount);
     });
     purchase();
-    res.json({ message: "Carbon credits purchased successfully.", userId: user.id, tokenId, creditsPurchased: quantity, pricePerCredit: token.pricePerCredit, totalAmount });
+    res.json({ message: "Purchase successful. Seller inventory reduced and buyer portfolio credited.", userId: user.id, sellerId, tokenId, creditsPurchased: quantity, pricePerCredit: token.pricePerCredit, totalAmount });
   } catch (error) {
     if (error.message === "Not enough credits available.") return res.status(400).json({ message: error.message });
     return errorResponse(res, error, "Failed to purchase carbon credits.");
