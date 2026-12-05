@@ -766,6 +766,30 @@ app.get("/api/stats", requireAuth, (req, res) => {
   }
 });
 
+app.post("/api/projects/:id/blockchain-registration/prepare", requireAuth, async (req, res) => {
+  try {
+    const projectId = Number(req.params.id);
+    if (!Number.isSafeInteger(projectId) || projectId <= 0) return res.status(400).json({ message: "Invalid project ID." });
+    const prepared = await prepareProjectRegistration(db, { actorId: req.user.id, projectId });
+    const insert = db.prepare("INSERT INTO blockchain_project_registration_intents (projectId,actorId,projectRef,metadataURI,fromAddress,chainId,contractAddress,calldata,payloadHash) VALUES (?,?,?,?,?,?,?,?,?)").run(projectId,req.user.id,prepared.projectRef,prepared.metadataURI,prepared.from,prepared.chainId,prepared.contractAddress,prepared.data,prepared.payloadHash);
+    return res.json({ message: "Project registration prepared. Review and sign it in MetaMask; no transaction has been sent.", intentId: insert.lastInsertRowid, transaction: prepared });
+  } catch (error) { return res.status(400).json({ message: error.message }); }
+});
+
+app.post("/api/projects/:id/blockchain-registration/submitted", requireAuth, async (req, res) => {
+  try {
+    const projectId = Number(req.params.id);
+    if (!Number.isSafeInteger(projectId) || projectId <= 0) return res.status(400).json({ message: "Invalid project ID." });
+    const verified = await verifyProjectRegistrationTransaction(db, { actorId:req.user.id, projectId, transactionHash:req.body.transactionHash });
+    const intent = createTransactionIntent(db, verified);
+    const transaction = intent.transaction.status === "PENDING" ? transitionTransaction(db,intent.transaction.id,"SUBMITTED",{transactionHash:verified.transactionHash}) : intent.transaction;
+    db.prepare("UPDATE blockchain_project_registration_intents SET status=? WHERE projectId=? AND actorId=? AND status=?").run("SUBMITTED",projectId,req.user.id,"PREPARED");
+    db.prepare("UPDATE projects SET blockchainProjectRef=?,blockchainRegistrationStatus=?,blockchainRegistrationTx=? WHERE id=?").run(verified.projectRef,"SUBMITTED",verified.transactionHash,projectId);
+    db.prepare("INSERT INTO blockchain_governance_audit (actorId,targetUserId,action,detailsJson) VALUES (?,?,?,?)").run(req.user.id,req.user.id,"PROJECT_REGISTRATION_TRANSACTION_SUBMITTED",JSON.stringify({projectId,projectRef:verified.projectRef,transactionHash:verified.transactionHash,transactionId:transaction.id}));
+    return res.status(201).json({ message:"Project registration transaction verified and recorded. Wait for blockchain confirmations.", transaction, project:db.prepare("SELECT * FROM projects WHERE id=?").get(projectId) });
+  } catch (error) { return res.status(400).json({ message:error.message }); }
+});
+
 app.post("/api/projects", requireAuth, (req, res) => {
   try {
     const { name, type, location, description, carbonReduction, evidence } = req.body;
