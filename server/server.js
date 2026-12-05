@@ -7,6 +7,7 @@ const path = require("path");
 require("dotenv").config();
 const { getBlockchainStatus } = require("./blockchain");
 const { prepareContractRoleChange, verifySubmittedRoleTransaction } = require("./blockchain-role-sync");
+const { prepareProjectRegistration, verifyProjectRegistrationTransaction } = require("./blockchain-project-registration");
 const { createBlockchainTransactionTable, createTransactionIntent, transitionTransaction, listBlockchainTransactions } = require("./blockchain-transactions");
 const { reconcileSubmittedTransactions } = require("./blockchain-reconciliation");
 const {
@@ -72,6 +73,9 @@ addColumnIfMissing("projects", "retiredCredits", "REAL NOT NULL DEFAULT 0");
 addColumnIfMissing("projects", "oracleAssessmentStatus", "TEXT");
 addColumnIfMissing("projects", "oracleAssessmentId", "TEXT");
 addColumnIfMissing("projects", "oracleAssessedAt", "TEXT");
+addColumnIfMissing("projects", "blockchainProjectRef", "TEXT");
+addColumnIfMissing("projects", "blockchainRegistrationStatus", "TEXT");
+addColumnIfMissing("projects", "blockchainRegistrationTx", "TEXT");
 
 db.prepare(`
   CREATE TABLE IF NOT EXISTS oracle_assessments (
@@ -124,6 +128,7 @@ if (!existingMasterAdmin) {
 createBlockchainGovernanceTables(db);
 establishMasterAdminRoot(db);
 createWalletTables(db);
+db.exec("CREATE TABLE IF NOT EXISTS blockchain_project_registration_intents (id INTEGER PRIMARY KEY AUTOINCREMENT, projectId INTEGER NOT NULL, actorId INTEGER NOT NULL, projectRef TEXT NOT NULL, metadataURI TEXT NOT NULL, fromAddress TEXT NOT NULL, chainId INTEGER NOT NULL, contractAddress TEXT NOT NULL, calldata TEXT NOT NULL, payloadHash TEXT NOT NULL, status TEXT NOT NULL DEFAULT \"PREPARED\", createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(projectId) REFERENCES projects(id), FOREIGN KEY(actorId) REFERENCES users(id))");
 // Carbon credit tokens
 
 db.prepare(`
