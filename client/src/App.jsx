@@ -747,9 +747,10 @@ function App() {
             </h2>
 
             <button
-              onClick={() =>
-                setShowForm(!showForm)
-              }
+              onClick={() => {
+                if (showForm) { setShowForm(false); resetForm(); }
+                else setShowForm(true);
+              }}
             >
               {showForm
                 ? "Close Form"
@@ -1058,7 +1059,7 @@ function App() {
 
                       )}
 
-                      {(currentUser.role === "reviewer" || currentUser.role === "admin") && project.status === "Issued" && (
+                      {project.ownerId === currentUser.id && project.status === "Issued" && (
 
                         <button
                           className="tokenize-btn"
@@ -1082,7 +1083,7 @@ function App() {
 
                       )}
 
-                      <button
+                      {project.ownerId === currentUser.id && <button
                         className="delete-btn"
                         disabled={
                           actionId ===
@@ -1096,7 +1097,7 @@ function App() {
                         `delete-${project.id}`
                           ? "Deleting..."
                           : "Delete"}
-                      </button>
+                      </button>}
 
                     </div>
 
