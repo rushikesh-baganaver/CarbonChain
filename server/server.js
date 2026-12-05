@@ -190,6 +190,15 @@ if (projectCount === 0) {
   );
 }
 
+// One-time ownership migration for accounts that existed before authentication was added.
+// The legacy Demo Buyer row has no email and must never be selected as a real account.
+const firstRegisteredUser = db.prepare("SELECT id FROM users WHERE role = ? AND email IS NOT NULL ORDER BY id ASC LIMIT 1").get("user");
+if (firstRegisteredUser) {
+  db.prepare("UPDATE projects SET ownerId = ? WHERE ownerId IS NULL").run(firstRegisteredUser.id);
+  db.prepare("UPDATE portfolio SET userId = ? WHERE userId = 1").run(firstRegisteredUser.id);
+  db.prepare("UPDATE trades SET userId = ? WHERE userId = 1").run(firstRegisteredUser.id);
+  db.prepare("UPDATE retirements SET userId = ? WHERE userId = 1").run(firstRegisteredUser.id);
+}
 // ======================================================
 // HELPERS
 // ======================================================
@@ -259,7 +268,7 @@ app.post("/api/auth/register", (req, res) => {
     const role = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase() === email ? "admin" : "user";
     const createUser = db.transaction(() => {
       const result = db.prepare("INSERT INTO users (username, email, passwordHash, passwordSalt, role) VALUES (?, ?, ?, ?, ?)").run(username, email, passwordHash, salt, role);
-      const firstDeveloper = db.prepare("SELECT id FROM users WHERE role = ? ORDER BY id ASC LIMIT 1").get("user");
+      const firstDeveloper = db.prepare("SELECT id FROM users WHERE role = ? AND email IS NOT NULL ORDER BY id ASC LIMIT 1").get("user");
       if (firstDeveloper) {
         db.prepare("UPDATE projects SET ownerId = ? WHERE ownerId IS NULL").run(firstDeveloper.id);
         db.prepare("UPDATE portfolio SET userId = ? WHERE userId = 1").run(firstDeveloper.id);
