@@ -49,7 +49,7 @@ describe("CarbonCreditToken", function () {
     await expect(token.connect(issuer).issueCredits(alice.address, 1001, 25))
       .to.emit(token, "CreditsIssued").withArgs(alice.address, 1001, 25, issuer.address);
     expect(await token.balanceOf(alice.address, 1001)).to.equal(25);
-    expect(await token.totalSupply(1001)).to.equal(25);
+    expect(await token["totalSupply(uint256)"](1001)).to.equal(25);
   });
 
   it("prevents a delegated issuer from minting a second batch for the same project token ID", async function () {
@@ -58,7 +58,7 @@ describe("CarbonCreditToken", function () {
     await token.connect(issuer).issueCredits(alice.address, 1001, 25);
     await expect(token.connect(issuer).issueCredits(bob.address, 1001, 25))
       .to.be.revertedWithCustomError(token, "ProjectTokenAlreadyIssued");
-    expect(await token.totalSupply(1001)).to.equal(25);
+    expect(await token["totalSupply(uint256)"](1001)).to.equal(25);
   });
 
   it("supports normal wallet-to-wallet ERC-1155 transfers", async function () {
@@ -99,7 +99,7 @@ describe("CarbonCreditToken", function () {
     await expect(token.connect(alice).retireCredits(1001, 5, reference))
       .to.emit(token, "CreditsRetired").withArgs(alice.address, 1001, 5, reference, alice.address);
     expect(await token.balanceOf(alice.address, 1001)).to.equal(20);
-    expect(await token.totalSupply(1001)).to.equal(20);
+    expect(await token["totalSupply(uint256)"](1001)).to.equal(20);
     await expect(token.connect(alice).retireCredits(1001, 1, reference))
       .to.be.revertedWithCustomError(token, "RetirementReferenceAlreadyUsed");
   });
