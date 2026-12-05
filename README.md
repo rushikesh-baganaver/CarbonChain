@@ -3,9 +3,9 @@
 
 CarbonChain is a student project exploring how environmental projects and carbon credits could be managed through a transparent digital workflow.
 
-The prototype currently uses a React frontend, an Express backend, and an SQLite database. It supports project registration and management, a simulated carbon-credit lifecycle, a marketplace, demo buyer portfolios, purchases, and retirement records.
+The prototype currently uses a React frontend, an Express backend, and an SQLite database. It supports account registration and login, user-owned project registration and editing, preliminary Python evidence screening, reviewer-gated approval and issuance, a simulated carbon-credit marketplace, buyer portfolios, purchases, and retirement records.
 
-> **Important project status:** This is a local development prototype. The current demo user system is not secure authentication. Credit issuance and trading are simulated in SQLite. The Python evidence-screening service is connected to the Node.js backend. It performs preliminary completeness checks only and does not verify real environmental impact. Solidity smart contracts, blockchain transactions, and MetaMask integration are not implemented yet. This prototype is not a certified carbon registry or a production carbon-credit marketplace.
+ > **Important project status:** This is a local development prototype. Email/password accounts and server-side sessions are implemented, with passwords hashed using Node.js scrypt and session tokens stored hashed in SQLite. The frontend currently stores the bearer token in browser local storage, so this is not production-grade authentication. Credit issuance and trading are simulated in SQLite. The Python service performs preliminary completeness checks only and does not verify real environmental impact. Solidity smart contracts, blockchain transactions, email verification, password reset, and MetaMask integration are not implemented. This is not a certified carbon registry or production carbon-credit marketplace.
 
 ---
 
@@ -28,34 +28,36 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 
 ### Frontend
 - React application built with Vite.
-- Environmental project registration form.
+- Account registration, login, session restoration, and logout.
+- Environmental project registration and editing while a project is pending verification.
 - Python evidence-screening action with visible assessment status.
 - Manual approval step after a passing completeness screen.
 - Project status and lifecycle actions.
 - Dashboard statistics.
 - Carbon-credit marketplace.
-- Demo account selector for switching between local test users.
-- User-specific buyer portfolios and purchase history.
+- User-specific project lists, buyer portfolios, and purchase history.
 - Buyer-owned credit retirement action.
 - Retirement history view with permanent reference IDs and dates.
 
 ### Backend
 - Node.js and Express REST API.
 - SQLite database using `better-sqlite3`.
-- Project registration, Python Oracle screening, human approval, issuance, and tokenization routes.
+- Account registration, login, current-session, and logout routes.
+- User-owned project registration, editing, Python Oracle screening, reviewer approval, issuance, and owner tokenization routes.
 - Stored Oracle assessment history and latest assessment status on each project.
 - Marketplace listing and simulated purchase transactions.
-- Demo user records.
-- User-scoped portfolio, trade-history, and retirement-history queries.
-- Demo account switching in the frontend (not secure authentication).
+- Password hashes created with Node.js scrypt and expiring, hashed session tokens.
+- Role checks for reviewer/admin-only approval and issuance.
+- User-scoped project, portfolio, trade-history, and retirement-history access.
 - Buyer-owned credit retirement.
 - Retirement ledger with unique retirement references.
 - Project deletion checks that reject deletion when transaction, portfolio, retirement, or evidence-screening history exists.
 - Database migrations for selected columns from earlier versions.
 
 ### Important limitations
-- Demo users are selected by a `userId` value. This is for development only and does not prove a user's identity.
-- No password login, sessions, access tokens, or production authorization are implemented.
+- The browser stores the bearer session token in local storage. For production, move to secure HttpOnly cookies, add CSRF protections, rate limiting, email verification, password reset, monitoring, and a security review.
+- New public registrations receive the `user` role. Reviewer/admin roles must be provisioned by an operator. Set `BOOTSTRAP_ADMIN_EMAIL` before registering the designated administrator account.
+- Legacy projects with no owner are assigned to the first account registered after this migration so existing local demo work remains accessible.
 - Purchases and retirements update the local SQLite database. They are not blockchain transactions.
 - The Python service screens submission completeness and passes suitable submissions to a human reviewer. The human approval action is still manual. No automated measurement or independent verification of environmental impact is implemented.
 - Project evidence is stored as text in the current project form; automated document, image, satellite, or sensor evidence assessment is not implemented.
@@ -114,7 +116,16 @@ The Python evidence-screening service is in `oracle/` and is called by the Expre
 - Python 3.10 or newer and pip
 - Git
 
-### Start the backend
+### Configure and start the backend
+
+Create `server/.env` if you need to configure the Oracle URL or bootstrap a reviewer/admin account:
+
+```env
+ORACLE_URL=http://127.0.0.1:8000
+BOOTSTRAP_ADMIN_EMAIL=reviewer@example.com
+```
+
+Register the account using the exact email in `BOOTSTRAP_ADMIN_EMAIL` to give it the `admin` role. Do not use your normal project-developer account as the administrator if you want to keep review separate. Never commit real secrets to GitHub.
 
 Open a terminal in the project folder:
 
@@ -167,44 +178,44 @@ Keep both terminals running while using the application.
 | Method | Endpoint | Purpose |
 |---|---|---|
 | GET | `/` | API health check |
-| GET | `/api/users` | List demo users |
-| POST | `/api/users` | Create a demo user |
-| GET | `/api/projects` | List environmental projects |
-| POST | `/api/projects` | Register a project |
+| POST | `/api/auth/register` | Register a normal user account |
+| POST | `/api/auth/login` | Log in and create a session |
+| GET | `/api/auth/me` | Retrieve the current signed-in account |
+| POST | `/api/auth/logout` | Revoke the current session |
+| GET | `/api/projects` | List projects owned by the signed-in user (reviewers/admins can view all) |
+| POST | `/api/projects` | Register a project for the signed-in user |
+| PUT | `/api/projects/:id` | Edit an owned project while it is pending; clears the latest screening status but preserves assessment history |
 | POST | `/api/projects/:id/assess` | Send project information to the Python completeness-screening service |
 | GET | `/api/projects/:id/assessments` | Retrieve stored screening history for a project |
-| PUT | `/api/projects/:id/verify` | Record manual human approval after a passing screening |
-| PUT | `/api/projects/:id/issue` | Issue simulated credits for a verified project |
-| PUT | `/api/projects/:id/tokenize` | Create a local token record for issued credits |
+| PUT | `/api/projects/:id/verify` | Reviewer/admin approval after a passing screening |
+| PUT | `/api/projects/:id/issue` | Reviewer/admin issuance of simulated credits for a verified project |
+| PUT | `/api/projects/:id/tokenize` | Create a local token record for the project owner |
 | GET | `/api/stats` | Retrieve dashboard statistics |
 | GET | `/api/marketplace` | List token records with available credits |
-| POST | `/api/marketplace/buy` | Purchase available credits for a demo user |
-| GET | `/api/portfolio?userId=1` | Retrieve a demo user's holdings |
-| GET | `/api/trades?userId=1` | Retrieve a demo user's trade history |
-| POST | `/api/portfolio/retire` | Retire credits owned by a demo user |
-| GET | `/api/retirements?userId=1` | Retrieve a demo user's retirement records |
+| POST | `/api/marketplace/buy` | Purchase available credits for the signed-in user |
+| GET | `/api/portfolio` | Retrieve the signed-in user's holdings |
+| GET | `/api/trades` | Retrieve the signed-in user's trade history |
+| POST | `/api/portfolio/retire` | Retire credits owned by the signed-in user |
+| GET | `/api/retirements` | Retrieve the signed-in user's retirement records |
 | DELETE | `/api/projects/:id` | Delete a project only when it has no protected history |
 
-### Example retirement request
+### Example authenticated retirement request body
 
 ```json
 {
-  "userId": 1,
   "tokenId": "CC-1-example",
   "credits": 2,
   "reason": "Voluntary retirement"
 }
 ```
 
-The retirement endpoint checks the buyer's portfolio balance, reduces that balance, and creates a retirement record. The project-wide retirement endpoint has been removed so that a buyer cannot retire credits they do not own.
+Send the session token in the `Authorization: Bearer <token>` header. The server derives the user identity from the session rather than trusting a client-supplied `userId`. The retirement endpoint checks the signed-in buyer's portfolio balance, reduces that balance, and creates a retirement record.
 
-The `userId` parameter is a demo selector, not authentication. Do not expose this API as a real financial or environmental-credit service without implementing proper identity, authorization, validation, audit, and operational controls.
-
-## 7. Initial Python evidence-screening service
+## 7. Python evidence-screening service
 
 The first Python service is available in the `oracle/` folder. It currently performs basic completeness checks on submitted project information and returns either `READY_FOR_HUMAN_REVIEW` or `NEEDS_MORE_INFORMATION`.
 
-It is a standalone prototype and is not yet connected to the Express backend. A successful result only means the written submission appears complete enough for a human review. It does not prove environmental impact, authenticate evidence, certify credits, or authorize issuance.
+The Express backend sends pending project data to this service and stores each assessment in SQLite. A successful result only means the written submission appears complete enough for a human review. It does not prove environmental impact, authenticate evidence, certify credits, or authorize issuance.
 
 See [oracle/README.md](oracle/README.md) for setup, API, and test instructions.
 
