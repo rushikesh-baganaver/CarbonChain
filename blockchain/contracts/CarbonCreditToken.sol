@@ -123,6 +123,19 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
     }
 
     /**
+     * A delegated marketplace operator may transfer on behalf of a holder only
+     * after the holder explicitly approves this contract operator.
+     */
+    function transferCreditsFrom(address holder, address recipient, uint256 tokenId, uint256 amount)
+        external
+        onlyRole(MARKET_OPERATOR_ROLE)
+        whenNotPaused
+    {
+        if (!isApprovedForAll(holder, msg.sender)) revert("Holder approval required");
+        _safeTransferFrom(holder, recipient, tokenId, amount, "");
+    }
+
+    /**
      * A delegated retirement operator may burn a holder's credits only after
      * that holder explicitly approved this contract operator via
      * setApprovalForAll. The Master Admin can revoke the operator role at once.
