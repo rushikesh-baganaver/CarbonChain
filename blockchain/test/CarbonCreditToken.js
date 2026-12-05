@@ -53,6 +53,31 @@ describe("CarbonCreditToken", function () {
     expect(await token.hasRole(verifierRole, seller.address)).to.equal(false);
   });
 
+  it("prevents creating a second Master Admin through generic role grants", async function () {
+    const { token, admin, seller } = await deployFixture();
+    await expect(token.connect(admin).grantRole(await token.DEFAULT_ADMIN_ROLE(), seller.address))
+      .to.be.revertedWithCustomError(token, "MasterAdminTransferRequired");
+    await expect(token.connect(admin).revokeRole(await token.DEFAULT_ADMIN_ROLE(), admin.address))
+      .to.be.revertedWithCustomError(token, "MasterAdminTransferRequired");
+    await expect(token.connect(admin).renounceRole(await token.DEFAULT_ADMIN_ROLE(), admin.address))
+      .to.be.revertedWithCustomError(token, "MasterAdminTransferRequired");
+    expect(await token.hasRole(await token.MASTER_ADMIN_ROLE(), admin.address)).to.equal(true);
+    expect(await token.hasRole(await token.MASTER_ADMIN_ROLE(), seller.address)).to.equal(false);
+  });
+
+  it("requires a two-step Master Admin root handoff", async function () {
+    const { token, admin, seller, buyer } = await deployFixture();
+    await expect(token.connect(seller).proposeMasterAdmin(buyer.address)).to.be.reverted;
+    await token.connect(admin).proposeMasterAdmin(seller.address);
+    expect(await token.pendingMasterAdmin()).to.equal(seller.address);
+    await expect(token.connect(buyer).acceptMasterAdmin()).to.be.revertedWithCustomError(token, "InvalidMasterAdmin");
+    await token.connect(seller).acceptMasterAdmin();
+    expect(await token.hasRole(await token.DEFAULT_ADMIN_ROLE(), seller.address)).to.equal(true);
+    expect(await token.hasRole(await token.DEFAULT_ADMIN_ROLE(), admin.address)).to.equal(false);
+    await expect(token.connect(admin).pause()).to.be.reverted;
+    await token.connect(seller).pause();
+  });
+
   it("registers a project and assigns a unique token ID", async function () {
     const { token, registrar } = await deployFixture();
     await expect(token.connect(registrar).registerProject(projectRef, metadataURI))
