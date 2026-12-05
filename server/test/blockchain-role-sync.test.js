@@ -31,7 +31,7 @@ test("rejects unsupported actions and malformed ABI values", () => {
 
 test("verifies the submitted transaction belongs to the root and targets the configured contract", async () => {
   const db = new Database(":memory:");
-  db.exec("CREATE TABLE master_admin_guard (rootUserId INTEGER); CREATE TABLE master_admin_wallet_guard (rootUserId INTEGER, walletAddress TEXT); CREATE TABLE users (id INTEGER, username TEXT); CREATE TABLE wallet_accounts (userId INTEGER, walletAddress TEXT);");
+  db.exec("CREATE TABLE master_admin_guard (rootUserId INTEGER); CREATE TABLE master_admin_wallet_guard (rootUserId INTEGER, walletAddress TEXT); CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT); CREATE TABLE wallet_accounts (userId INTEGER, walletAddress TEXT);");
   db.prepare("INSERT INTO master_admin_guard VALUES (1)").run();
   db.prepare("INSERT INTO master_admin_wallet_guard VALUES (1, ?)").run("0x" + "c".repeat(40));
   db.prepare("INSERT INTO users VALUES (2, 'reviewer')").run();
