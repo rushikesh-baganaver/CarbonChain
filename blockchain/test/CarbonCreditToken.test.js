@@ -52,6 +52,15 @@ describe("CarbonCreditToken", function () {
     expect(await token.totalSupply(1001)).to.equal(25);
   });
 
+  it("prevents a delegated issuer from minting a second batch for the same project token ID", async function () {
+    const { token, master, issuer, alice, bob } = await deployFixture();
+    await token.connect(master).setOperationalRole(issuer.address, await token.ISSUER_ROLE(), true);
+    await token.connect(issuer).issueCredits(alice.address, 1001, 25);
+    await expect(token.connect(issuer).issueCredits(bob.address, 1001, 25))
+      .to.be.revertedWithCustomError(token, "ProjectTokenAlreadyIssued");
+    expect(await token.totalSupply(1001)).to.equal(25);
+  });
+
   it("supports normal wallet-to-wallet ERC-1155 transfers", async function () {
     const { token, master, issuer, alice, bob } = await deployFixture();
     await token.connect(master).setOperationalRole(issuer.address, await token.ISSUER_ROLE(), true);
