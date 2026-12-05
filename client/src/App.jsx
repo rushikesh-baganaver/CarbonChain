@@ -497,7 +497,7 @@ function App() {
   };
 
   // =====================================================
-  // RETIRE CREDITS OWNED BY THE CURRENT DEMO BUYER
+  // RETIRE CREDITS OWNED BY THE SIGNED-IN BUYER
   // =====================================================
 
   const handleRetireCredits = async (holding) => {
@@ -1445,7 +1445,7 @@ function App() {
           <div className="section-header">
             <h2>Retirement History</h2>
             <span className="section-note">
-              Permanent records of credits retired by this demo buyer
+              Permanent records of credits retired by this account
             </span>
           </div>
 
