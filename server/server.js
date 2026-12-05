@@ -6,8 +6,8 @@ const fs = require("fs");
 const path = require("path");
 require("dotenv").config();
 const { getBlockchainStatus } = require("./blockchain");
-const { prepareContractRoleChange } = require("./blockchain-role-sync");
-const { createBlockchainTransactionTable, listBlockchainTransactions } = require("./blockchain-transactions");
+const { prepareContractRoleChange, verifySubmittedRoleTransaction } = require("./blockchain-role-sync");
+const { createBlockchainTransactionTable, createTransactionIntent, transitionTransaction, listBlockchainTransactions } = require("./blockchain-transactions");
 const { reconcileSubmittedTransactions } = require("./blockchain-reconciliation");
 const {
   createWalletTables,
@@ -539,6 +539,26 @@ app.post("/api/master-admin/blockchain/role-sync/prepare", requireAuth, requireM
       message: "Contract role call prepared. No transaction has been sent.",
       transaction: prepared
     });
+  } catch (error) {
+    return res.status(400).json({ message: error.message });
+  }
+});
+
+app.post("/api/master-admin/blockchain/role-sync/submitted", requireAuth, requireMasterAdminRoot, async (req, res) => {
+  try {
+    const verified = await verifySubmittedRoleTransaction(db, {
+      actorId: req.user.id,
+      transactionHash: req.body.transactionHash
+    });
+    const intent = createTransactionIntent(db, verified);
+    const transaction = intent.transaction.status === "PENDING"
+      ? transitionTransaction(db, intent.transaction.id, "SUBMITTED", { transactionHash: verified.transactionHash })
+      : intent.transaction;
+    db.prepare("INSERT INTO blockchain_governance_audit (actorId,targetUserId,action,permission,detailsJson) VALUES (?,?,?,?,?)")
+      .run(req.user.id, db.prepare("SELECT id FROM wallet_accounts WHERE lower(walletAddress) = ?").get(verified.toAddress.toLowerCase())?.id || null,
+        "CONTRACT_ROLE_TRANSACTION_SUBMITTED", verified.permission,
+        JSON.stringify({ action: verified.operation, transactionHash: verified.transactionHash, transactionId: transaction.id }));
+    return res.status(201).json({ message: "MetaMask transaction verified and added to the transaction ledger.", transaction });
   } catch (error) {
     return res.status(400).json({ message: error.message });
   }
