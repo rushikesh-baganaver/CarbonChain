@@ -179,6 +179,37 @@ db.prepare("CREATE INDEX IF NOT EXISTS idx_trades_user ON trades(userId)").run()
 db.prepare("CREATE INDEX IF NOT EXISTS idx_retirements_user ON retirements(userId)").run();
 db.prepare("CREATE INDEX IF NOT EXISTS idx_retirements_project ON retirements(projectId)").run();
 
+db.prepare(`
+  CREATE TABLE IF NOT EXISTS retirement_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    userId INTEGER NOT NULL, tokenId TEXT NOT NULL, projectId INTEGER NOT NULL,
+    credits REAL NOT NULL, reason TEXT, status TEXT NOT NULL DEFAULT 'Pending',
+    reviewedBy INTEGER, reviewNote TEXT,
+    requestedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, reviewedAt TEXT,
+    FOREIGN KEY(userId) REFERENCES users(id), FOREIGN KEY(tokenId) REFERENCES carbon_credits(tokenId),
+    FOREIGN KEY(projectId) REFERENCES projects(id), FOREIGN KEY(reviewedBy) REFERENCES users(id)
+  )
+`).run();
+db.prepare("CREATE INDEX IF NOT EXISTS idx_retirement_requests_user ON retirement_requests(userId)").run();
+db.prepare("CREATE INDEX IF NOT EXISTS idx_retirement_requests_status ON retirement_requests(status)").run();
+db.prepare(`
+  CREATE TABLE IF NOT EXISTS credit_price_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tokenId TEXT NOT NULL,
+    oldPrice REAL NOT NULL, newPrice REAL NOT NULL, changedBy INTEGER NOT NULL,
+    reason TEXT, changedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(tokenId) REFERENCES carbon_credits(tokenId), FOREIGN KEY(changedBy) REFERENCES users(id)
+  )
+`).run();
+db.prepare(`
+  CREATE TABLE IF NOT EXISTS project_admin_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, projectId INTEGER NOT NULL, adminId INTEGER NOT NULL,
+    reason TEXT, beforeJson TEXT NOT NULL, afterJson TEXT NOT NULL,
+    changedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(projectId) REFERENCES projects(id), FOREIGN KEY(adminId) REFERENCES users(id)
+  )
+`).run();
+
+
 // Seed demo projects only when the projects table is empty.
 const projectCount = db.prepare("SELECT COUNT(*) AS count FROM projects").get().count;
 if (projectCount === 0) {
