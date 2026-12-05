@@ -32,6 +32,7 @@ function App() {
   const [trades, setTrades] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [cancellationRecords, setCancellationRecords] = useState([]);
   const [currentPage, setCurrentPage] = useState("dashboard");
   const [retirements, setRetirements] = useState([]);
   const [retirementRequests, setRetirementRequests] = useState([]);
@@ -206,6 +207,15 @@ function App() {
     } catch (error) { console.error(error); }
   };
 
+  const fetchCancellationRecords = async () => {
+    try {
+      const response = await apiFetch(`${API_URL}/admin/project-cancellations`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Failed to load cancellation records.");
+      setCancellationRecords(Array.isArray(data.cancellations) ? data.cancellations : []);
+    } catch (error) { console.error(error); }
+  };
+
   const markNotificationRead = async (notificationId) => {
     try {
       const response = await apiFetch(`${API_URL}/notifications/${notificationId}/read`, { method: "PATCH" });
@@ -228,6 +238,7 @@ function App() {
       fetchRetirements(),
       fetchRetirementRequests(),
       fetchNotifications(),
+      ...(isStaff ? [fetchCancellationRecords()] : []),
     ]);
 
     setLoading(false);
@@ -758,6 +769,7 @@ function App() {
             ["transactions", "Transactions"],
             ["retirement", "Retirements"],
             ["notifications", `Notifications${unreadNotifications ? ` (${unreadNotifications})` : ""}`],
+            ...(isStaff ? [["cancellations", "Cancellation Log"]] : []),
             ...(isMasterAdmin ? [["accounts", "Accounts"]] : []),
           ].map(([page, label]) => (
             <button key={page} type="button" className={currentPage === page ? "active" : ""} onClick={() => setCurrentPage(page)}>{label}</button>
@@ -771,6 +783,7 @@ function App() {
           transactions: isStaff ? "Platform Trading History" : "My Trading History",
           retirement: "Retirement Management",
           notifications: "Notifications",
+          cancellations: "Project Cancellation Log",
           accounts: "Account Management",
         })[currentPage]}</h2>
 
@@ -1821,6 +1834,36 @@ function App() {
           )}
 
         </section>
+        )}
+
+        {currentPage === "cancellations" && isStaff && (
+          <section className="project-section">
+            <div className="section-header"><h2>Project Cancellation Audit</h2><button type="button" onClick={fetchCancellationRecords}>Refresh Log</button></div>
+            {cancellationRecords.length === 0 ? <div className="empty">No projects have been cancelled.</div> : (
+              <div className="project-list">
+                {cancellationRecords.map((record) => {
+                  let snapshot = [];
+                  try { snapshot = JSON.parse(record.portfolioSnapshotJson || "[]"); } catch { snapshot = []; }
+                  return (
+                    <article className="project-card" key={record.id}>
+                      <div className="project-info">
+                        <h3>{record.projectName}</h3>
+                        <p><strong>Cancelled by:</strong> {record.cancelledByUsername}</p>
+                        <p><strong>Reason:</strong> {record.reason}</p>
+                        <div className="credit-info">
+                          <span>Original trade records: <strong>{record.tradeCount}</strong></span>
+                          <span>Permanent retirements retained: <strong>{record.retirementCount}</strong></span>
+                          <span>Portfolio balances reversed: <strong>{snapshot.length}</strong></span>
+                          <span>Date: <strong>{new Date(record.cancelledAt.replace(" ", "T") + "Z").toLocaleString()}</strong></span>
+                        </div>
+                      </div>
+                      <span className="status cancelled">Cancelled</span>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         )}
 
         {currentPage === "notifications" && (
