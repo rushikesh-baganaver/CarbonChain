@@ -25,6 +25,7 @@ async function prepareProjectRegistration(db, { actorId, projectId }, request = 
   const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(Number(projectId));
   if (!project) throw new Error("Project was not found.");
   if (project.status !== "Pending Verification" || project.cancelledAt) throw new Error("Only active projects awaiting human verification can be registered on-chain.");
+  if (project.blockchainRegistrationStatus === "SUBMITTED") throw new Error("A project registration transaction is already awaiting confirmation.");
   const user = db.prepare("SELECT id, role FROM users WHERE id = ?").get(Number(actorId));
   if (!user || !["admin","reviewer","master_admin"].includes(user.role)) throw new Error("Only an authorized project registrar can register projects on-chain.");
   const delegation = db.prepare("SELECT revokedAt FROM blockchain_role_delegations WHERE userId = ? AND permission = 'PROJECT_REGISTER'").get(Number(actorId));
