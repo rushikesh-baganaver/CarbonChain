@@ -243,6 +243,7 @@ function App() {
 
     try {
       setSubmitting(true);
+      const wasEditing = Boolean(editingProjectId);
 
       const response = await apiFetch(editingProjectId ? `${API_URL}/projects/${editingProjectId}` : `${API_URL}/projects`, {
         method: editingProjectId ? "PUT" : "POST",
@@ -271,7 +272,7 @@ function App() {
 
       await refreshData();
 
-      alert(editingProjectId ? "Project updated. Run evidence screening again." : "Project registered successfully.");
+      alert(wasEditing ? "Project updated. Run evidence screening again." : "Project registered successfully.");
     } catch (error) {
       console.error(error);
       alert(error.message);
@@ -768,9 +769,7 @@ function App() {
               onSubmit={handleSubmit}
             >
 
-              <h3>
-                Register Environmental Project
-              </h3>
+              <h3>{editingProjectId ? "Edit Environmental Project" : "Register Environmental Project"}</h3>
 
               <label>
                 Project Name
@@ -879,9 +878,7 @@ function App() {
                 className="submit-btn"
                 disabled={submitting}
               >
-                {submitting
-                  ? "Registering..."
-                  : "Submit Project"}
+                {submitting ? (editingProjectId ? "Saving..." : "Registering...") : (editingProjectId ? "Save Changes" : "Submit Project")}
               </button>
 
             </form>
@@ -1004,6 +1001,7 @@ function App() {
 
                       {project.status === "Pending Verification" && (
                         <>
+                          {project.ownerId === currentUser.id && <button className="edit-btn" onClick={() => handleEditProject(project)}>Edit Project</button>}
                           <button
                             className="screen-btn"
                             disabled={actionId === `assess-${project.id}`}
@@ -1016,7 +1014,7 @@ function App() {
                                 : "Run Evidence Screening"}
                           </button>
 
-                          {project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && (
+                          {project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && (currentUser.role === "reviewer" || currentUser.role === "admin") && (
                             <button
                               className="verify-btn"
                               disabled={actionId === `verify-${project.id}`}
@@ -1036,8 +1034,7 @@ function App() {
                         </>
                       )}
 
-                      {project.status ===
-                        "Verified" && (
+                      {(currentUser.role === "reviewer" || currentUser.role === "admin") && project.status === "Verified" && (
 
                         <button
                           className="issue-btn"
@@ -1061,8 +1058,7 @@ function App() {
 
                       )}
 
-                      {project.status ===
-                        "Issued" && (
+                      {(currentUser.role === "reviewer" || currentUser.role === "admin") && project.status === "Issued" && (
 
                         <button
                           className="tokenize-btn"
