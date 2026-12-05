@@ -125,7 +125,7 @@ ORACLE_URL=http://127.0.0.1:8000
 BOOTSTRAP_ADMIN_EMAIL=reviewer@example.com
 ```
 
-Register the account using the exact email in `BOOTSTRAP_ADMIN_EMAIL` to give it the `admin` role. Do not use your normal project-developer account as the administrator if you want to keep review separate. Never commit real secrets to GitHub.
+Register or log in using the exact email in `BOOTSTRAP_ADMIN_EMAIL` to give that authenticated account the `admin` role. Do not use your normal project-developer account as the administrator if you want to keep review separate. Never commit real secrets to GitHub.
 
 Open a terminal in the project folder:
 
