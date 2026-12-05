@@ -1090,12 +1090,12 @@ function App() {
           </div>
 
           <div className="card">
-            <h3>Credits Tokenized</h3>
+            <h3>Simulated Marketplace Listings</h3>
             <p>{stats.tokenizedCredits} tCO₂e</p>
           </div>
 
           <div className="card">
-            <h3>Credits Retired</h3>
+            <h3>Simulated Retirements</h3>
             <p>
               {stats.creditsRetired} tCO₂e
             </p>
