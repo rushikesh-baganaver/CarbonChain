@@ -122,7 +122,19 @@ function encodeRetirement(tokenId, amount, reference) {
   return iface.encodeFunctionData("retireCredits", [BigInt(tokenId), BigInt(amount), reference]);
 }
 
-function encodeDelegatedTransfer(holder, recipient, tokenId, amount) {\n  return iface.encodeFunctionData("transferCreditsFrom", [normalizeAddress(holder), normalizeAddress(recipient), BigInt(tokenId), BigInt(amount)]);\n}\n\nfunction encodeDelegatedRetirement(holder, tokenId, amount, reference) {\n  return iface.encodeFunctionData("retireCreditsFrom", [normalizeAddress(holder), BigInt(tokenId), BigInt(amount), reference]);\n}\n\nfunction encodeApproval(operator, approved) {\n  return iface.encodeFunctionData("setApprovalForAll", [normalizeAddress(operator), Boolean(approved)]);\n}\n\nfunction encodeTransfer(from, to, tokenId, amount) {
+function encodeDelegatedTransfer(holder, recipient, tokenId, amount) {
+  return iface.encodeFunctionData("transferCreditsFrom", [normalizeAddress(holder), normalizeAddress(recipient), BigInt(tokenId), BigInt(amount)]);
+}
+
+function encodeDelegatedRetirement(holder, tokenId, amount, reference) {
+  return iface.encodeFunctionData("retireCreditsFrom", [normalizeAddress(holder), BigInt(tokenId), BigInt(amount), reference]);
+}
+
+function encodeApproval(operator, approved) {
+  return iface.encodeFunctionData("setApprovalForAll", [normalizeAddress(operator), Boolean(approved)]);
+}
+
+function encodeTransfer(from, to, tokenId, amount) {
   return iface.encodeFunctionData("safeTransferFrom", [normalizeAddress(from), normalizeAddress(to), BigInt(tokenId), BigInt(amount), "0x"]);
 }
 
