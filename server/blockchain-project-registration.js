@@ -2,7 +2,7 @@ const crypto = require("node:crypto");
 
 function pad32(value) {
   const v = String(value || "").replace(/^0x/i, "").toLowerCase();
-  if (!/^[a-f0-9]{1,64}$/.test(v)) throw new TypeError("Invalid bytes32 value.");
+  if (!/^[a-f0-9]{64}$/.test(v)) throw new TypeError("Invalid bytes32 value.");
   return v.padStart(64, "0");
 }
 function encodeRegisterProject(selector, projectRef, metadataURI) {
