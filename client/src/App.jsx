@@ -36,6 +36,8 @@ function App() {
   const [authData, setAuthData] = useState({ username: "", email: "", password: "" });
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [editingProjectId, setEditingProjectId] = useState(null);
+  const [managedUsers, setManagedUsers] = useState([]);
+  const [usersLoading, setUsersLoading] = useState(false);
 
   const [showForm, setShowForm] = useState(false);
   const [showMarketplace, setShowMarketplace] = useState(false);
@@ -193,6 +195,37 @@ function App() {
     setLoading(false);
   };
 
+  const fetchManagedUsers = async () => {
+    try {
+      setUsersLoading(true);
+      const response = await apiFetch(`${API_URL}/admin/users`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Unable to load registered accounts.");
+      setManagedUsers(Array.isArray(data.users) ? data.users : []);
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      setUsersLoading(false);
+    }
+  };
+
+  const changeUserRole = async (user, role) => {
+    const action = role === "admin" ? "grant administrator access to" : "remove administrator access from";
+    if (!window.confirm(`Are you sure you want to ${action} ${user.username}?`)) return;
+    try {
+      const response = await apiFetch(`${API_URL}/admin/users/${user.id}/role`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Unable to update account role.");
+      await fetchManagedUsers();
+      alert(data.message);
+    } catch (error) {
+      alert(error.message);
+    }
+  };
   useEffect(() => {
     const restoreSession = async () => {
       if (!localStorage.getItem("carbonchain_token")) { setLoading(false); return; }
@@ -210,6 +243,11 @@ function App() {
     };
     restoreSession();
   }, []);
+
+  useEffect(() => {
+    if (currentUser?.role === "master_admin") fetchManagedUsers();
+    else setManagedUsers([]);
+  }, [currentUser?.id, currentUser?.role]);
 
   // =====================================================
   // FORM
@@ -691,6 +729,31 @@ function App() {
           </div>
 
         </div>
+
+        {currentUser.role === "master_admin" && (
+          <section className="admin-users-section">
+            <div className="section-header">
+              <div><h2>Master Admin: Account Management</h2><p>Only you can grant or remove administrator privileges.</p></div>
+              <button type="button" onClick={fetchManagedUsers} disabled={usersLoading}>{usersLoading ? "Refreshing..." : "Refresh Accounts"}</button>
+            </div>
+            {usersLoading ? <p>Loading registered accounts...</p> : (
+              <div className="admin-users-list">
+                {managedUsers.map((user) => (
+                  <div className="admin-user-row" key={user.id}>
+                    <div><strong>{user.username}</strong><small>{user.email}</small></div>
+                    <span className={`role-badge role-${user.role}`}>{user.role.replace("_", " ")}</span>
+                    {user.role === "master_admin" ? <span className="master-admin-label">Protected master account</span> : (
+                      <button type="button" onClick={() => changeUserRole(user, user.role === "admin" ? "user" : "admin")}>
+                        {user.role === "admin" ? "Remove Adminship" : "Make Admin"}
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {managedUsers.length === 0 && <p>No registered accounts found.</p>}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* =================================================
             WORKFLOW
