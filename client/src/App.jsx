@@ -1157,13 +1157,7 @@ function App() {
                             actionId ===
                             `issue-${project.id}`
                           }
-                          onClick={() =>
-                            performAction(
-                              project.id,
-                              "issue",
-                              "Carbon credits issued successfully."
-                            )
-                          }
+                          onClick={() => issueProjectCredits(project)}
                         >
                           {actionId ===
                           `issue-${project.id}`
@@ -1181,13 +1175,7 @@ function App() {
                             actionId ===
                             `tokenize-${project.id}`
                           }
-                          onClick={() =>
-                            performAction(
-                              project.id,
-                              "tokenize",
-                              "Carbon credits tokenized successfully."
-                            )
-                          }
+                          onClick={() => tokenizeProject(project)}
                         >
                           {actionId ===
                           `tokenize-${project.id}`
@@ -1239,7 +1227,6 @@ function App() {
             MARKETPLACE
         ================================================= */}
 
-        {!isStaff && (
         <section className="project-section">
 
           <div className="section-header">
@@ -1356,24 +1343,11 @@ function App() {
 
                       <div className="project-actions">
 
-                        <button
-                          className="tokenize-btn"
-                          disabled={
-                            actionId ===
-                            `buy-${item.tokenId}`
-                          }
-                          onClick={() =>
-                            handleBuyCredits(
-                              item.tokenId,
-                              item.availableCredits
-                            )
-                          }
-                        >
-                          {actionId ===
-                          `buy-${item.tokenId}`
-                            ? "Processing..."
-                            : "Buy Credits"}
-                        </button>
+                        {isStaff ? (
+                          <button className="edit-btn" disabled={actionId === "price-" + item.tokenId} onClick={() => updateCreditPrice(item)}>Change Credit Price</button>
+                        ) : (
+                          <button className="tokenize-btn" disabled={actionId === "buy-" + item.tokenId} onClick={() => handleBuyCredits(item.tokenId,item.availableCredits)}>Buy Credits</button>
+                        )}
 
                       </div>
 
@@ -1394,7 +1368,6 @@ function App() {
           )}
 
         </section>
-        )}
 
         {/* =================================================
             PORTFOLIO
@@ -1533,7 +1506,7 @@ function App() {
                             >
                               {actionId === `retire-${holding.tokenId}`
                                 ? "Retiring..."
-                                : "Retire Owned Credits"}
+                                : "Request Credit Retirement"}
                             </button>
                           </div>
 
@@ -1593,6 +1566,29 @@ function App() {
           </section>
         )}
 
+        {isStaff && (
+          <section className="project-section">
+            <div className="section-header"><h2>Retirement Requests</h2><button type="button" onClick={fetchRetirementRequests}>Refresh Requests</button></div>
+            {retirementRequests.length === 0 ? <div className="empty">No retirement requests found.</div> : (
+              <div className="project-list">
+                {retirementRequests.map((request) => (
+                  <div className="project-card" key={request.id}><div className="project-info">
+                    <h3>{request.projectName}</h3>
+                    <p><strong>Requested by:</strong> {request.username} ({request.email})</p>
+                    <p><strong>Token ID:</strong> {request.tokenId}</p>
+                    <p><strong>Credits:</strong> {request.credits} tCO₂e | <strong>Status:</strong> {request.status}</p>
+                    {request.reason && <p><strong>Reason:</strong> {request.reason}</p>}
+                    {request.reviewNote && <p><strong>Admin note:</strong> {request.reviewNote}</p>}
+                    {request.status === "Pending" && <div className="project-actions">
+                      <button className="verify-btn" onClick={() => reviewRetirementRequest(request,"approve")}>Approve & Retire</button>
+                      <button className="delete-btn" onClick={() => reviewRetirementRequest(request,"reject")}>Reject Request</button>
+                    </div>}
+                  </div></div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
         {/* =================================================
             RETIREMENT HISTORY
         ================================================= */}
