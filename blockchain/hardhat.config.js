@@ -6,7 +6,7 @@ const { PRIVATE_KEY, RPC_URL } = process.env;
 /** Never put a real private key in this file or commit it to Git. */
 module.exports = {
   solidity: {
-    version: "0.8.24",
+    version: "0.8.26",
     settings: { optimizer: { enabled: true, runs: 200 } }
   },
   networks: {
