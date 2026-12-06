@@ -732,6 +732,24 @@ function App() {
     }
   };
 
+  const executeProjectLifecycleOperation = async (project, stage) => {
+    const action = stage === "registration" ? "registration" : "verification";
+    const endpoint = API_URL + "/blockchain/projects/" + project.id + "/" + action + "-intents";
+    try {
+      setActionId(action + "-" + project.id);
+      const response = await apiFetch(endpoint, { method: "POST" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Could not prepare the project " + action + " transaction.");
+      const { txHash } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
+      await Promise.all([refreshData(), fetchBlockchain()]);
+      alert((stage === "registration" ? "On-chain project registration confirmed. " : "On-chain human verification confirmed. ") + txHash);
+    } catch (error) {
+      alert(error.message || "Project lifecycle transaction failed.");
+    } finally {
+      setActionId(null);
+    }
+  };
+
   const issueProjectCredits = async (project) => {
     const input = window.prompt("Enter approved credits to issue. Estimated reduction: " + project.carbonReduction + " tCO₂e", String(project.carbonReduction));
     if (input === null) return;
@@ -1135,7 +1153,7 @@ function App() {
                 <h3>Operational role delegation</h3>
                 {blockchainRoles.length === 0 ? <p>Connect the Master Admin root wallet and refresh to load verified wallet accounts.</p> : (
                   <div className="table-wrap"><table><thead><tr><th>Account</th><th>Application role</th><th>Wallet</th><th>On-chain permissions</th></tr></thead><tbody>
-                    {blockchainRoles.map(account=><tr key={account.id}><td>{account.username}</td><td>{account.role}</td><td>{account.address ? <code>{account.address}</code> : "Not linked"}</td><td>{account.address ? ["ADMIN_ROLE","REVIEWER_ROLE","ISSUER_ROLE","MARKET_OPERATOR_ROLE","RETIREMENT_OPERATOR_ROLE"].map(role=><div key={role} className="role-control"><span>{role.replace("_ROLE","")}</span><button type="button" onClick={()=>changeBlockchainRole(account.id,role,!account.assigned?.[role])} disabled={blockchainBusy || account.role==="master_admin"}>{account.assigned?.[role] ? "Revoke" : "Grant"}</button><strong>{account.assigned?.[role] ? "Active" : "Off"}</strong></div>) : "Wallet verification required"}</td></tr>)}
+                    {blockchainRoles.map(account=><tr key={account.id}><td>{account.username}</td><td>{account.role}</td><td>{account.address ? <code>{account.address}</code> : "Not linked"}</td><td>{account.address ? ["ADMIN_ROLE","REVIEWER_ROLE","ISSUER_ROLE","PROJECT_REGISTRAR_ROLE","VERIFIER_ROLE","MARKET_OPERATOR_ROLE","RETIREMENT_OPERATOR_ROLE"].map(role=><div key={role} className="role-control"><span>{role.replace("_ROLE","")}</span><button type="button" onClick={()=>changeBlockchainRole(account.id,role,!account.assigned?.[role])} disabled={blockchainBusy || account.role==="master_admin"}>{account.assigned?.[role] ? "Revoke" : "Grant"}</button><strong>{account.assigned?.[role] ? "Active" : "Off"}</strong></div>) : "Wallet verification required"}</td></tr>)}
                   </tbody></table></div>
                 )}
               </>
@@ -1191,7 +1209,7 @@ function App() {
               </div>
               <h3>Delegate or revoke operational roles</h3>
               {blockchainRoles.length===0 ? <p>Connect the Master Admin root wallet and refresh to load account wallets.</p> : <div className="table-wrap"><table><thead><tr><th>Account</th><th>App role</th><th>Wallet</th><th>On-chain roles</th></tr></thead><tbody>
-                {blockchainRoles.map(account=><tr key={account.id}><td>{account.username}</td><td>{account.role}</td><td>{account.address?<code>{account.address}</code>:"Not linked"}</td><td>{account.address?["ADMIN_ROLE","REVIEWER_ROLE","ISSUER_ROLE","MARKET_OPERATOR_ROLE","RETIREMENT_OPERATOR_ROLE"].map(role=><div className="role-control" key={role}><span>{role.replace("_ROLE","")}</span><button type="button" onClick={()=>changeBlockchainRole(account.id,role,!account.assigned?.[role])} disabled={blockchainBusy || (!["admin","reviewer","master_admin"].includes(account.role) && !account.assigned?.[role])}>{account.assigned?.[role]?"Revoke":"Grant"}</button><strong>{account.assigned?.[role]?"Active":"Off"}</strong></div>):"Wallet verification required"}</td></tr>)}
+                {blockchainRoles.map(account=><tr key={account.id}><td>{account.username}</td><td>{account.role}</td><td>{account.address?<code>{account.address}</code>:"Not linked"}</td><td>{account.address?["ADMIN_ROLE","REVIEWER_ROLE","ISSUER_ROLE","PROJECT_REGISTRAR_ROLE","VERIFIER_ROLE","MARKET_OPERATOR_ROLE","RETIREMENT_OPERATOR_ROLE"].map(role=><div className="role-control" key={role}><span>{role.replace("_ROLE","")}</span><button type="button" onClick={()=>changeBlockchainRole(account.id,role,!account.assigned?.[role])} disabled={blockchainBusy || (!["admin","reviewer","master_admin"].includes(account.role) && !account.assigned?.[role])}>{account.assigned?.[role]?"Revoke":"Grant"}</button><strong>{account.assigned?.[role]?"Active":"Off"}</strong></div>):"Wallet verification required"}</td></tr>)}
               </tbody></table></div>}
             </>}
           </section>
@@ -1656,6 +1674,14 @@ function App() {
                       </div>
                     )}
 
+                    {(project.blockchainRegistrationStatus || project.blockchainVerificationStatus) && (
+                      <div className="oracle-result">
+                        <strong>On-chain lifecycle:</strong>
+                        <small>Registration: {project.blockchainRegistrationStatus || "Not registered"}{project.blockchainTokenId ? " · Token ID " + project.blockchainTokenId : ""}</small>
+                        <small>Human verification: {project.blockchainVerificationStatus || "Not recorded"}</small>
+                      </div>
+                    )}
+
                     {/* =================================================
                         PROJECT ACTIONS
                     ================================================= */}
@@ -1677,7 +1703,28 @@ function App() {
                                 : "Run Evidence Screening"}
                           </button>}
 
-                          {project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && (["reviewer", "admin", "master_admin"].includes(currentUser.role)) && (
+                          {blockchainStatus?.enabled && isStaff && project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && project.blockchainRegistrationStatus !== "CONFIRMED" && (
+                            <span className="muted">Register this project on-chain before human verification.</span>
+                          )}
+                          {blockchainStatus?.enabled && project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && isStaff && project.blockchainRegistrationStatus !== "CONFIRMED" && (
+                            <button
+                              className="verify-btn"
+                              disabled={actionId === "registration-" + project.id || !blockchainStatus?.connected}
+                              onClick={() => executeProjectLifecycleOperation(project, "registration")}
+                            >
+                              {actionId === "registration-" + project.id ? "Registering..." : "Register Project On-chain"}
+                            </button>
+                          )}
+                          {blockchainStatus?.enabled && project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && isStaff && project.blockchainRegistrationStatus === "CONFIRMED" && project.blockchainVerificationStatus !== "CONFIRMED" && (
+                            <button
+                              className="verify-btn"
+                              disabled={actionId === "verification-" + project.id || !blockchainStatus?.connected}
+                              onClick={() => executeProjectLifecycleOperation(project, "verification")}
+                            >
+                              {actionId === "verification-" + project.id ? "Recording..." : "Record Human Verification On-chain"}
+                            </button>
+                          )}
+                          {!blockchainStatus?.enabled && !project.blockchainProjectRef && project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && (["reviewer", "admin", "master_admin"].includes(currentUser.role)) && (
                             <button
                               className="verify-btn"
                               disabled={actionId === `verify-${project.id}`}
