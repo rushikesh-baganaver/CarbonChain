@@ -1709,19 +1709,19 @@ function App() {
                           {blockchainStatus?.enabled && project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && isStaff && project.blockchainRegistrationStatus !== "CONFIRMED" && (
                             <button
                               className="verify-btn"
-                              disabled={actionId === "registration-" + project.id || !blockchainStatus?.connected}
+                              disabled={actionId === "registration-" + project.id || project.blockchainRegistrationStatus === "PENDING" || !blockchainStatus?.connected}
                               onClick={() => executeProjectLifecycleOperation(project, "registration")}
                             >
-                              {actionId === "registration-" + project.id ? "Registering..." : "Register Project On-chain"}
+                              {actionId === "registration-" + project.id ? "Registering..." : project.blockchainRegistrationStatus === "PENDING" ? "Registration Pending" : "Register Project On-chain"}
                             </button>
                           )}
                           {blockchainStatus?.enabled && project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && isStaff && project.blockchainRegistrationStatus === "CONFIRMED" && project.blockchainVerificationStatus !== "CONFIRMED" && (
                             <button
                               className="verify-btn"
-                              disabled={actionId === "verification-" + project.id || !blockchainStatus?.connected}
+                              disabled={actionId === "verification-" + project.id || project.blockchainVerificationStatus === "PENDING" || !blockchainStatus?.connected}
                               onClick={() => executeProjectLifecycleOperation(project, "verification")}
                             >
-                              {actionId === "verification-" + project.id ? "Recording..." : "Record Human Verification On-chain"}
+                              {actionId === "verification-" + project.id ? "Recording..." : project.blockchainVerificationStatus === "PENDING" ? "Verification Pending" : "Record Human Verification On-chain"}
                             </button>
                           )}
                           {!blockchainStatus?.enabled && !project.blockchainProjectRef && project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && (["reviewer", "admin", "master_admin"].includes(currentUser.role)) && (
