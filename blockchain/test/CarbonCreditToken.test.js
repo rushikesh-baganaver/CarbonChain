@@ -81,6 +81,18 @@ describe("CarbonCreditToken", function () {
       .to.be.revertedWithCustomError(token, "MasterAdminOnly");
   });
 
+  it("allows the Master Admin root to perform project lifecycle operations directly", async function () {
+    const { token, master, alice } = await deployFixture();
+    const projectRef = ethers.id("CarbonChain:root-managed-project");
+    await expect(token.connect(master).registerProject(projectRef, "carbonchain://projects/root-managed"))
+      .to.emit(token, "ProjectRegistered");
+    await token.connect(master).recordProjectVerification(projectRef, ethers.id("root-reviewed-snapshot"));
+    const project = await token.getProject(projectRef);
+    await token.connect(master).setProjectIssuanceCap(project.tokenId, 7);
+    await token.connect(master).issueCredits(alice.address, project.tokenId, 7);
+    expect(await token.balanceOf(alice.address, project.tokenId)).to.equal(7);
+  });
+
   it("allows only a delegated registrar to register unique projects and allocates token IDs", async function () {
     const { token, master, reviewer, stranger } = await deployFixture();
     const project = await registerProject(token, master, reviewer, "solar-001");
