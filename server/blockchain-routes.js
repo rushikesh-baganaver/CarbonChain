@@ -362,7 +362,32 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       if(!tx||tx.from.toLowerCase()!==op.walletAddress.toLowerCase())throw new Error("Transaction sender does not match the authorized wallet.");
       const updateOp=(ev)=>db.prepare("UPDATE blockchain_operations SET status='CONFIRMED',txHash=?,chainId=?,blockNumber=?,logIndex=?,updatedAt=CURRENT_TIMESTAMP WHERE id=?").run(txHash,verified.chainId,verified.receipt.blockNumber,ev.logIndex,op.id);
       db.transaction(()=>{
-        if(op.operationType==="APPROVAL"){
+        if(op.operationType==="PROJECT_REGISTRATION"){
+          const ev=event(verified,"ProjectRegistered",a=>
+            a.projectRef.toLowerCase()===p.projectRef.toLowerCase()&&
+            a.metadataURI===p.metadataURI&&
+            a.registrar.toLowerCase()===op.walletAddress.toLowerCase()
+          );
+          if(!ev)throw new Error("Expected ProjectRegistered event with the prepared project reference and registrar was not found.");
+          const project=db.prepare("SELECT * FROM projects WHERE id=?").get(p.projectId);
+          if(!project||project.blockchainProjectRef?.toLowerCase()!==p.projectRef.toLowerCase())throw new Error("Project reference changed after registration was prepared.");
+          db.prepare("UPDATE projects SET blockchainRegistrationStatus='CONFIRMED',blockchainRegistrationTxHash=?,blockchainRegistrationBlockNumber=?,blockchainRegistrationLogIndex=?,blockchainTokenId=?,blockchainChainId=?,blockchainContractAddress=? WHERE id=?")
+            .run(txHash,verified.receipt.blockNumber,ev.logIndex,String(ev.args.tokenId),verified.chainId,verified.contractAddress,p.projectId);
+          updateOp(ev);
+        }else if(op.operationType==="PROJECT_VERIFICATION"){
+          const ev=event(verified,"ProjectVerificationRecorded",a=>
+            a.projectRef.toLowerCase()===p.projectRef.toLowerCase()&&
+            a.tokenId===BigInt(p.onchainTokenId)&&
+            a.verificationHash.toLowerCase()===p.verificationHash.toLowerCase()&&
+            a.verifier.toLowerCase()===op.walletAddress.toLowerCase()
+          );
+          if(!ev)throw new Error("Expected ProjectVerificationRecorded event with the prepared digest and reviewer was not found.");
+          const project=db.prepare("SELECT * FROM projects WHERE id=?").get(p.projectId);
+          if(!project||project.status!=="Pending Verification"||project.blockchainRegistrationStatus!=="CONFIRMED"||project.oracleAssessmentStatus!=="READY_FOR_HUMAN_REVIEW"||project.blockchainProjectRef?.toLowerCase()!==p.projectRef.toLowerCase())throw new Error("Project is no longer eligible for confirmation as Verified.");
+          db.prepare("UPDATE projects SET status='Verified',blockchainVerificationStatus='CONFIRMED',blockchainVerificationHash=?,blockchainVerificationTxHash=?,blockchainVerificationBlockNumber=?,blockchainVerificationLogIndex=?,blockchainChainId=?,blockchainContractAddress=? WHERE id=?")
+            .run(p.verificationHash,txHash,verified.receipt.blockNumber,ev.logIndex,verified.chainId,verified.contractAddress,p.projectId);
+          updateOp(ev);
+        }else if(op.operationType==="APPROVAL"){
           const ev=event(verified,"ApprovalForAll",a=>a.account.toLowerCase()===p.holderAddress.toLowerCase()&&a.operator.toLowerCase()===p.operatorAddress.toLowerCase()&&a.approved===p.approved);
           if(!ev)throw new Error("Expected ApprovalForAll event not found.");updateOp(ev);
         }else if(op.operationType==="ROLE_UPDATE"){
