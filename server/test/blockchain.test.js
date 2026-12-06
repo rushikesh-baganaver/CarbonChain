@@ -10,9 +10,9 @@ test("blockchain integration is disabled by default", () => {
   if (previous !== undefined) process.env.BLOCKCHAIN_ENABLED = previous;
 });
 
-test("only the five explicit operational roles can be delegated", () => {
-  assert.deepEqual(chain.ROLE_NAMES, ["ADMIN_ROLE","REVIEWER_ROLE","ISSUER_ROLE","MARKET_OPERATOR_ROLE","RETIREMENT_OPERATOR_ROLE"]);
-  assert.equal(Object.keys(chain.ROLE_HASHES).length, 5);
+test("only the seven explicit operational roles can be delegated", () => {
+  assert.deepEqual(chain.ROLE_NAMES, ["ADMIN_ROLE","REVIEWER_ROLE","ISSUER_ROLE","PROJECT_REGISTRAR_ROLE","VERIFIER_ROLE","MARKET_OPERATOR_ROLE","RETIREMENT_OPERATOR_ROLE"]);
+  assert.equal(Object.keys(chain.ROLE_HASHES).length, 7);
   assert.equal(chain.ROLE_HASHES.DEFAULT_ADMIN_ROLE, undefined);
 });
 
@@ -33,4 +33,35 @@ test("transaction encoders produce calldata for the intended contract methods", 
   assert.equal(chain.iface.parseTransaction({data:chain.encodeDelegatedTransfer(address,address,1,2)}).name,"transferCreditsFrom");
   assert.equal(chain.iface.parseTransaction({data:chain.encodeDelegatedRetirement(address,1,2,reference)}).name,"retireCreditsFrom");
   assert.equal(chain.iface.parseTransaction({data:chain.encodeApproval(address,true)}).name,"setApprovalForAll");
+});
+
+test("project references are deterministic bytes32 hashes", () => {
+  const first = chain.projectReference(42);
+  assert.match(first, /^0x[0-9a-f]{64}$/);
+  assert.equal(chain.projectReference(42), first);
+  assert.notEqual(chain.projectReference(43), first);
+  assert.throws(() => chain.projectReference(0), /valid CarbonChain project ID/);
+});
+
+test("project lifecycle encoders target registration and verification methods", () => {
+  const reference = chain.projectReference(42);
+  const digest = chain.hashProjectSnapshot({ projectId: 42, evidence: "sample" });
+  const registration = chain.iface.parseTransaction({
+    data: chain.encodeProjectRegistration(reference, "carbonchain://projects/42")
+  });
+  const verification = chain.iface.parseTransaction({
+    data: chain.encodeProjectVerification(reference, digest)
+  });
+  assert.equal(registration.name, "registerProject");
+  assert.equal(registration.args.projectRef, reference);
+  assert.equal(verification.name, "recordProjectVerification");
+  assert.equal(verification.args.projectRef, reference);
+  assert.equal(verification.args.verificationHash, digest);
+});
+
+test("project snapshot hashing is deterministic and changes when reviewed evidence changes", () => {
+  const snapshot = { projectId: 42, evidence: "evidence A", reviewerId: 7 };
+  const digest = chain.hashProjectSnapshot(snapshot);
+  assert.equal(chain.hashProjectSnapshot(snapshot), digest);
+  assert.notEqual(chain.hashProjectSnapshot({ ...snapshot, evidence: "evidence B" }), digest);
 });
