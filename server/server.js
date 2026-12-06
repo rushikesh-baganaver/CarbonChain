@@ -667,7 +667,7 @@ app.put("/api/projects/:id/verify", requireAuth, requireRole("reviewer", "admin"
     const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
     if (!project) return res.status(404).json({ message: "Project not found." });
     if (project.status !== "Pending Verification") return res.status(400).json({ message: "Project is not awaiting verification." });
-    if (blockchain.config().enabled && project.blockchainVerificationStatus !== "CONFIRMED") {
+    if ((blockchain.config().enabled || project.blockchainProjectRef) && project.blockchainVerificationStatus !== "CONFIRMED") {
       return res.status(409).json({ message: "Blockchain mode is active. Complete the on-chain project registration and human-verification transaction, then confirm its receipt before marking this project Verified." });
     }
     if (project.oracleAssessmentStatus !== "READY_FOR_HUMAN_REVIEW") {
@@ -689,7 +689,7 @@ app.put("/api/projects/:id/issue", requireAuth, requireRole("reviewer", "admin",
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
     if (!project) return res.status(404).json({ message: "Project not found." });
     if (project.status !== "Verified") return res.status(400).json({ message: "Only verified projects can issue carbon credits." });
-    if (blockchain.config().enabled && (project.blockchainRegistrationStatus !== "CONFIRMED" || project.blockchainVerificationStatus !== "CONFIRMED")) {
+    if ((blockchain.config().enabled || project.blockchainProjectRef) && (project.blockchainRegistrationStatus !== "CONFIRMED" || project.blockchainVerificationStatus !== "CONFIRMED")) {
       return res.status(409).json({ message: "Blockchain mode is active. Confirm on-chain project registration and human verification before preparing credit issuance." });
     }
     const credits = validPositiveNumber(req.body.credits ?? project.carbonReduction);
