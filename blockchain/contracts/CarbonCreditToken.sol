@@ -23,6 +23,8 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
     bytes32 public constant ADMIN_ROLE = keccak256("ADMIN_ROLE");
     bytes32 public constant REVIEWER_ROLE = keccak256("REVIEWER_ROLE");
     bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
+    bytes32 public constant PROJECT_REGISTRAR_ROLE = keccak256("PROJECT_REGISTRAR_ROLE");
+    bytes32 public constant VERIFIER_ROLE = keccak256("VERIFIER_ROLE");
     bytes32 public constant MARKET_OPERATOR_ROLE = keccak256("MARKET_OPERATOR_ROLE");
     bytes32 public constant RETIREMENT_OPERATOR_ROLE = keccak256("RETIREMENT_OPERATOR_ROLE");
 
@@ -30,8 +32,25 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
     mapping(uint256 => bool) public knownProjectToken;
     mapping(uint256 => uint256) public issuanceCap;
     mapping(bytes32 => bool) public usedRetirementReference;
+    mapping(uint256 => bool) public registeredProjectToken;
+    mapping(uint256 => bytes32) public projectRefByTokenId;
+
+    struct Project {
+        uint256 tokenId;
+        bool registered;
+        bool verified;
+        bool active;
+        bytes32 verificationHash;
+        string metadataURI;
+    }
+
+    uint256 private _nextTokenId = 1;
+    mapping(bytes32 => Project) private _projects;
 
     event OperationalRoleUpdated(address indexed account, bytes32 indexed role, bool enabled, address indexed changedBy);
+    event ProjectRegistered(bytes32 indexed projectRef, uint256 indexed tokenId, string metadataURI, address indexed registrar);
+    event ProjectVerificationRecorded(bytes32 indexed projectRef, uint256 indexed tokenId, bytes32 verificationHash, address indexed verifier);
+    event ProjectStatusChanged(bytes32 indexed projectRef, bool active, address indexed changedBy);
     event ProjectIssuanceCapSet(uint256 indexed tokenId, uint256 cap, address indexed changedBy);
     event CreditsIssued(address indexed recipient, uint256 indexed tokenId, uint256 amount, address indexed issuedBy);
     event CreditsRetired(address indexed holder, uint256 indexed tokenId, uint256 amount, bytes32 indexed retirementRef, address retiredBy);
@@ -48,6 +67,13 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
     error InvalidAmount();
     error EmptyRetirementReference();
     error RetirementReferenceAlreadyUsed();
+    error InvalidProjectReference();
+    error ProjectAlreadyRegistered();
+    error ProjectNotRegistered();
+    error ProjectAlreadyVerified();
+    error ProjectNotVerified();
+    error ProjectInactive();
+    error InvalidVerificationHash();
 
     modifier onlyMasterAdmin() {
         if (msg.sender != masterAdmin) revert MasterAdminOnly();
@@ -74,6 +100,8 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
             role != ADMIN_ROLE &&
             role != REVIEWER_ROLE &&
             role != ISSUER_ROLE &&
+            role != PROJECT_REGISTRAR_ROLE &&
+            role != VERIFIER_ROLE &&
             role != MARKET_OPERATOR_ROLE &&
             role != RETIREMENT_OPERATOR_ROLE
         ) revert InvalidOperationalRole();
@@ -82,6 +110,97 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
         else _revokeRole(role, account);
 
         emit OperationalRoleUpdated(account, role, enabled, msg.sender);
+    }
+
+    /**
+     * A delegated registrar creates the immutable project-reference to token-ID
+     * mapping. Token IDs are allocated by the contract and cannot be chosen by
+     * an application client.
+     */
+    function registerProject(bytes32 projectRef, string calldata metadataURI)
+        external
+        onlyRole(PROJECT_REGISTRAR_ROLE)
+        whenNotPaused
+        returns (uint256 tokenId)
+    {
+        if (projectRef == bytes32(0)) revert InvalidProjectReference();
+        if (_projects[projectRef].registered) revert ProjectAlreadyRegistered();
+        if (bytes(metadataURI).length == 0) revert InvalidProjectReference();
+
+        tokenId = _nextTokenId++;
+        _projects[projectRef] = Project({
+            tokenId: tokenId,
+            registered: true,
+            verified: false,
+            active: true,
+            verificationHash: bytes32(0),
+            metadataURI: metadataURI
+        });
+        registeredProjectToken[tokenId] = true;
+        projectRefByTokenId[tokenId] = projectRef;
+        emit ProjectRegistered(projectRef, tokenId, metadataURI, msg.sender);
+    }
+
+    /**
+     * A delegated human verifier records one digest for the registered project.
+     * The digest binds the application-side project/evidence/assessment snapshot;
+     * this contract records it but does not independently validate the evidence.
+     */
+    function recordProjectVerification(bytes32 projectRef, bytes32 verificationHash)
+        external
+        onlyRole(VERIFIER_ROLE)
+        whenNotPaused
+    {
+        Project storage project = _projects[projectRef];
+        if (!project.registered) revert ProjectNotRegistered();
+        if (!project.active) revert ProjectInactive();
+        if (project.verified) revert ProjectAlreadyVerified();
+        if (verificationHash == bytes32(0)) revert InvalidVerificationHash();
+
+        project.verified = true;
+        project.verificationHash = verificationHash;
+        emit ProjectVerificationRecorded(projectRef, project.tokenId, verificationHash, msg.sender);
+    }
+
+    function setProjectStatus(bytes32 projectRef, bool active)
+        external
+        onlyRole(VERIFIER_ROLE)
+        whenNotPaused
+    {
+        Project storage project = _projects[projectRef];
+        if (!project.registered) revert ProjectNotRegistered();
+        if (active && !project.verified) revert ProjectNotVerified();
+        project.active = active;
+        emit ProjectStatusChanged(projectRef, active, msg.sender);
+    }
+
+    function getProject(bytes32 projectRef)
+        external
+        view
+        returns (
+            uint256 tokenId,
+            bool registered,
+            bool verified,
+            bool active,
+            bytes32 verificationHash,
+            string memory metadataURI
+        )
+    {
+        Project storage project = _projects[projectRef];
+        return (
+            project.tokenId,
+            project.registered,
+            project.verified,
+            project.active,
+            project.verificationHash,
+            project.metadataURI
+        );
+    }
+
+    function projectMetadataURI(uint256 tokenId) external view returns (string memory) {
+        bytes32 projectRef = projectRefByTokenId[tokenId];
+        if (projectRef == bytes32(0)) revert ProjectNotRegistered();
+        return _projects[projectRef].metadataURI;
     }
 
     // Prevent inherited AccessControl role administration from bypassing the
@@ -107,6 +226,11 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
      * The cap may be corrected before issuance, but never after minting.
      */
     function setProjectIssuanceCap(uint256 tokenId, uint256 cap) external onlyMasterAdmin {
+        if (!registeredProjectToken[tokenId]) revert ProjectNotRegistered();
+        bytes32 projectRef = projectRefByTokenId[tokenId];
+        Project storage project = _projects[projectRef];
+        if (!project.verified) revert ProjectNotVerified();
+        if (!project.active) revert ProjectInactive();
         if (knownProjectToken[tokenId]) revert ProjectTokenAlreadyIssued();
         if (cap == 0) revert InvalidAmount();
         issuanceCap[tokenId] = cap;
@@ -120,6 +244,10 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
     {
         if (recipient == address(0)) revert InvalidAccount();
         if (amount == 0) revert InvalidAmount();
+        if (!registeredProjectToken[tokenId]) revert ProjectNotRegistered();
+        Project storage project = _projects[projectRefByTokenId[tokenId]];
+        if (!project.verified) revert ProjectNotVerified();
+        if (!project.active) revert ProjectInactive();
         if (knownProjectToken[tokenId]) revert ProjectTokenAlreadyIssued();
         if (issuanceCap[tokenId] == 0) revert IssuanceCapNotSet();
         if (amount != issuanceCap[tokenId]) revert IssuanceAmountMustMatchCap();
