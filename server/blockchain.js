@@ -188,7 +188,8 @@ async function verifyTransactionReceipt(txHash) {
   if (!/^0x[0-9a-fA-F]{64}$/.test(String(txHash || ""))) throw new Error("A valid transaction hash is required.");
   const receipt = await ready.provider.getTransactionReceipt(txHash);
   if (!receipt) throw new Error("Transaction receipt was not found on the configured chain.");
-  if (Number(receipt.status) !== 1) throw new Error("The blockchain transaction failed.");
+  const receiptStatus = Number(receipt.status);
+  if (receiptStatus !== 0 && receiptStatus !== 1) throw new Error("Blockchain RPC returned an unsupported receipt status.");
   const currentBlock = await ready.provider.getBlockNumber();
   const confirmations = currentBlock - Number(receipt.blockNumber) + 1;
   if (confirmations < ready.cfg.confirmations) throw new Error("Transaction is not confirmed yet. Required confirmations: " + ready.cfg.confirmations + ".");
@@ -202,7 +203,7 @@ async function verifyTransactionReceipt(txHash) {
       // Ignore unrelated contract logs.
     }
   }
-  return { receipt, events, confirmations, chainId: ready.chainId, contractAddress: getAddress(ready.cfg.contractAddress) };
+  return { receipt, events, confirmations, success: receiptStatus === 1, chainId: ready.chainId, contractAddress: getAddress(ready.cfg.contractAddress) };
 }
 
 module.exports = {
