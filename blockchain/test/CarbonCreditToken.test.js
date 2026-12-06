@@ -103,9 +103,9 @@ describe("CarbonCreditToken", function () {
     const digest = ethers.id("verified-evidence-snapshot");
     await expect(token.connect(stranger).recordProjectVerification(project.projectRef, digest))
       .to.be.revertedWithCustomError(token, "AccessControlUnauthorizedAccount");
+    await token.connect(master).setOperationalRole(reviewer.address, await token.VERIFIER_ROLE(), true);
     await expect(token.connect(reviewer).recordProjectVerification(ethers.id("missing"), digest))
       .to.be.revertedWithCustomError(token, "ProjectNotRegistered");
-    await token.connect(master).setOperationalRole(reviewer.address, await token.VERIFIER_ROLE(), true);
     await expect(token.connect(reviewer).recordProjectVerification(project.projectRef, ethers.ZeroHash))
       .to.be.revertedWithCustomError(token, "InvalidVerificationHash");
     await expect(token.connect(reviewer).recordProjectVerification(project.projectRef, digest))
