@@ -467,6 +467,8 @@ app.put("/api/projects/:id", requireAuth, (req, res) => {
     const project = isStaff ? db.prepare("SELECT * FROM projects WHERE id = ?").get(id) : getOwnedProject(id, req.user.id);
     if (!project) return res.status(404).json({ message: "Project not found." });
     if (project.status === "Cancelled") return res.status(409).json({ message: "Cancelled projects are read-only." });
+    if (project.blockchainVerificationStatus === "CONFIRMED") return res.status(409).json({ message: "The verified on-chain project snapshot is immutable. Submit a new project/version for changed evidence." });
+    if (db.prepare("SELECT id FROM blockchain_operations WHERE operationType='PROJECT_VERIFICATION' AND projectId=? AND status IN ('PENDING','SUBMITTED')").get(id)) return res.status(409).json({ message: "A human-verification transaction is pending. Project evidence cannot change until it is reconciled." });
     if (!isStaff && project.status !== "Pending Verification") return res.status(403).json({ message: "Users can only edit their own projects while pending verification." });
     const { name, type, location, description, carbonReduction, evidence } = req.body;
     for (const [field, value] of Object.entries({ name, type, location, description, evidence })) {
@@ -565,6 +567,8 @@ app.post("/api/projects/:id/assess", requireAuth, async (req, res) => {
   if (project.status !== "Pending Verification") {
     return res.status(400).json({ message: "Only pending projects can be screened." });
   }
+  if (project.blockchainVerificationStatus === "CONFIRMED") return res.status(409).json({ message: "The verified on-chain project snapshot is immutable. A new project/version is required for reassessment." });
+  if (db.prepare("SELECT id FROM blockchain_operations WHERE operationType='PROJECT_VERIFICATION' AND projectId=? AND status IN ('PENDING','SUBMITTED')").get(id)) return res.status(409).json({ message: "A human-verification transaction is pending. Reassessment is blocked until it is reconciled." });
 
   const oracleUrl = process.env.ORACLE_URL || "http://127.0.0.1:8000";
   try {
