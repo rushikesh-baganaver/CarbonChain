@@ -15,6 +15,16 @@ const ABI = [
   "function balanceOf(address account,uint256 id) view returns (uint256)",
   "function totalSupply(uint256 id) view returns (uint256)",
   "function knownProjectToken(uint256 id) view returns (bool)",
+  "function registeredProjectToken(uint256 id) view returns (bool)",
+  "function projectRefByTokenId(uint256 id) view returns (bytes32)",
+  "function registerProject(bytes32 projectRef,string metadataURI) returns (uint256)",
+  "function recordProjectVerification(bytes32 projectRef,bytes32 verificationHash)",
+  "function setProjectStatus(bytes32 projectRef,bool active)",
+  "function getProject(bytes32 projectRef) view returns (uint256 tokenId,bool registered,bool verified,bool active,bytes32 verificationHash,string metadataURI)",
+  "function projectMetadataURI(uint256 tokenId) view returns (string)",
+  "event ProjectRegistered(bytes32 indexed projectRef,uint256 indexed tokenId,string metadataURI,address indexed registrar)",
+  "event ProjectVerificationRecorded(bytes32 indexed projectRef,uint256 indexed tokenId,bytes32 verificationHash,address indexed verifier)",
+  "event ProjectStatusChanged(bytes32 indexed projectRef,bool active,address indexed changedBy)",
   "function setOperationalRole(address account,bytes32 role,bool enabled)",
   "function issueCredits(address recipient,uint256 tokenId,uint256 amount)",
   "function issuanceCap(uint256 tokenId) view returns (uint256)",
@@ -38,7 +48,7 @@ const ABI = [
   "event PlatformPauseChanged(bool paused,address indexed changedBy)"
 ];
 
-const ROLE_NAMES = ["ADMIN_ROLE", "REVIEWER_ROLE", "ISSUER_ROLE", "MARKET_OPERATOR_ROLE", "RETIREMENT_OPERATOR_ROLE"];
+const ROLE_NAMES = ["ADMIN_ROLE", "REVIEWER_ROLE", "ISSUER_ROLE", "PROJECT_REGISTRAR_ROLE", "VERIFIER_ROLE", "MARKET_OPERATOR_ROLE", "RETIREMENT_OPERATOR_ROLE"];
 const ROLE_HASHES = Object.fromEntries(ROLE_NAMES.map((name) => [name, keccak256(toUtf8Bytes(name))]));
 const iface = new Interface(ABI);
 let providerCache;
