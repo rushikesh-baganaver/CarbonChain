@@ -80,6 +80,11 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
         _;
     }
 
+    modifier onlyMasterAdminOrRole(bytes32 role) {
+        if (msg.sender != masterAdmin) _checkRole(role, msg.sender);
+        _;
+    }
+
     constructor(address initialMasterAdmin, string memory baseUri) ERC1155(baseUri) {
         if (initialMasterAdmin == address(0)) revert InvalidAccount();
         masterAdmin = initialMasterAdmin;
@@ -119,7 +124,7 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
      */
     function registerProject(bytes32 projectRef, string calldata metadataURI)
         external
-        onlyRole(PROJECT_REGISTRAR_ROLE)
+        onlyMasterAdminOrRole(PROJECT_REGISTRAR_ROLE)
         whenNotPaused
         returns (uint256 tokenId)
     {
@@ -148,7 +153,7 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
      */
     function recordProjectVerification(bytes32 projectRef, bytes32 verificationHash)
         external
-        onlyRole(VERIFIER_ROLE)
+        onlyMasterAdminOrRole(VERIFIER_ROLE)
         whenNotPaused
     {
         Project storage project = _projects[projectRef];
@@ -239,7 +244,7 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
 
     function issueCredits(address recipient, uint256 tokenId, uint256 amount)
         external
-        onlyRole(ISSUER_ROLE)
+        onlyMasterAdminOrRole(ISSUER_ROLE)
         whenNotPaused
     {
         if (recipient == address(0)) revert InvalidAccount();
