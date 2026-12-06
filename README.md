@@ -5,7 +5,7 @@ CarbonChain is a student project exploring how environmental projects and carbon
 
 The prototype uses a React frontend, an Express backend, SQLite, a Python evidence-screening service, and an ERC-1155/Hardhat blockchain module on the active feature branch. The application includes account and project workflows, preliminary evidence screening, staff review, a simulated marketplace, wallet ownership verification, Master Admin-governed blockchain operations, on-chain credit transfers and retirement workflows.
 
-> **Important project status:** This is an academic development prototype, not a production carbon registry or certified carbon-credit marketplace. The current blockchain feature branch contains an ERC-1155 contract, MetaMask transaction workflows, wallet verification, delegated role governance, issuance, marketplace transfers and retirement. The latest PR #4 contract does not yet contain the on-chain project-registration and human-verification lifecycle that exists in the older PR #1 implementation; that functionality is being reconciled before either PR is merged. Blockchain activation remains disabled by default, and no public testnet or mainnet deployment has been performed. The Python service performs preliminary completeness screening only; it does not independently verify environmental impact. The browser currently stores the bearer session token in local storage, so authentication is not production-grade. Email verification, password reset, payment settlement/escrow, external-chain event indexing, and an independent security audit remain outstanding.
+> **Important project status:** This is an academic development prototype, not a production carbon registry or certified carbon-credit marketplace. The PR #4 baseline contains an ERC-1155 contract, MetaMask transaction workflows, wallet verification, delegated role governance, issuance, marketplace transfers and retirement. The separate `feature/integrated-lifecycle-reconciliation` branch now adds Master Admin-governed on-chain project registration, one-time human-verification digests, project-to-token-ID mapping, and backend transaction-intent/receipt reconciliation for those lifecycle steps. This integration is under CI and end-to-end validation; neither draft PR has been merged. Blockchain activation remains disabled by default, and no public testnet or mainnet deployment has been performed. The Python service performs preliminary completeness screening only; it does not independently verify environmental impact. The browser currently stores the bearer session token in local storage, so authentication is not production-grade. Email verification, password reset, payment settlement/escrow, external-chain event indexing, and an independent security audit remain outstanding.
 
 ---
 
@@ -280,7 +280,7 @@ This is a proposed design, not a description of an implemented Python service. T
 
 ## 8. Blockchain integration status
 
-The active PR #4 feature branch contains an integrated ERC-1155 operations workflow, but project lifecycle integration is not yet complete:
+The PR #4 baseline contains an integrated ERC-1155 operations workflow. The reconciliation work branch extends it with project lifecycle integration, which remains under validation:
 
 - ERC-1155 project-batch token contract with whole-credit token quantities.
 - One immutable Master Admin root. Only this address can delegate or revoke operational roles or pause/unpause the contract.
@@ -295,7 +295,7 @@ The active PR #4 feature branch contains an integrated ERC-1155 operations workf
 
 ### Lifecycle reconciliation currently in progress
 
-The current PR #4 contract does not yet register project references or record human verification hashes on-chain. Those capabilities exist in the older PR #1 branch, but its contract and backend interfaces differ materially from PR #4. The implementation must be reconciled into one coherent contract/API/database workflow. Do not merge either draft PR until this work and its tests are complete.
+The PR #4 baseline did not register project references or record human-verification hashes on-chain. The reconciliation branch now adds these contract methods and corresponding backend transaction intents. The older PR #1 code is being used as a reference, not copied wholesale, because its contract, role and database interfaces differ. The combined workflow still needs CI, local-chain end-to-end testing and external-event indexing. Do not merge either draft PR until those checks are complete.
 
 ### Still not deployed or production-ready
 
