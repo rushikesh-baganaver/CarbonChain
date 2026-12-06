@@ -28,7 +28,13 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
     ["retirement_requests","retirementChainId","INTEGER"],["retirement_requests","retirementBlockNumber","INTEGER"],
     ["retirements","onchainReference","TEXT"],["retirements","txHash","TEXT"],["retirements","chainId","INTEGER"],
     ["retirements","blockNumber","INTEGER"],["retirements","logIndex","INTEGER"],["retirements","contractAddress","TEXT"],
-    ["trades","paymentStatus","TEXT"],["trades","estimatedValue","REAL"],["trades","txHash","TEXT"],["trades","chainId","INTEGER"]
+    ["trades","paymentStatus","TEXT"],["trades","estimatedValue","REAL"],["trades","txHash","TEXT"],["trades","chainId","INTEGER"],
+    ["projects","blockchainProjectRef","TEXT"],["projects","blockchainRegistrationStatus","TEXT"],
+    ["projects","blockchainRegistrationTxHash","TEXT"],["projects","blockchainRegistrationBlockNumber","INTEGER"],
+    ["projects","blockchainRegistrationLogIndex","INTEGER"],["projects","blockchainVerificationStatus","TEXT"],
+    ["projects","blockchainVerificationHash","TEXT"],["projects","blockchainVerificationTxHash","TEXT"],
+    ["projects","blockchainVerificationBlockNumber","INTEGER"],["projects","blockchainVerificationLogIndex","INTEGER"],
+    ["projects","blockchainTokenId","TEXT"],["projects","blockchainChainId","INTEGER"],["projects","blockchainContractAddress","TEXT"]
   ]) addColumn(table,column,definition);
 
   const walletFor = (userId) => db.prepare("SELECT * FROM blockchain_wallets WHERE userId=? ORDER BY verifiedAt DESC LIMIT 1").get(userId) || null;
@@ -41,6 +47,13 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
   const envelope = (op,data) => ({operationId:op.id,operationType:op.operationType,chainId:chain.config().chainId,from:op.walletAddress,to:chain.config().contractAddress,data,value:"0x0"});
   const positiveInteger = (v,label) => { const n=Number(v); if(!Number.isSafeInteger(n)||n<=0)throw new Error(label+" must be a positive whole number of credits."); return n; };
   const event = (receipt,name,predicate) => receipt.events.find(e=>e.name===name&&predicate(e.args));
+  async function requireOperationalWallet(wallet, roleName, ready) {
+    if (wallet.address.toLowerCase() === ready.masterAdmin.toLowerCase()) return;
+    const roleHash = chain.ROLE_HASHES[roleName];
+    if (!roleHash || !(await ready.contract.hasRole(roleHash, wallet.address))) {
+      throw new Error("Master Admin has not delegated " + roleName + " to this wallet.");
+    }
+  }
 
   app.get("/api/blockchain/status",requireAuth,async(req,res)=>{
     const status=await chain.getStatus(),wallet=walletFor(req.user.id);
@@ -119,19 +132,72 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
     }catch(e){res.status(400).json({message:e.message});}
   });
 
+  app.post("/api/blockchain/projects/:projectId/registration-intents",requireAuth,requireRole("reviewer","admin","master_admin"),async(req,res)=>{
+    try{
+      const projectId=Number(req.params.projectId),project=db.prepare("SELECT * FROM projects WHERE id=?").get(projectId);
+      if(!project)return res.status(404).json({message:"Project not found."});
+      if(project.status!=="Pending Verification"||project.cancelledAt)return res.status(409).json({message:"Only active projects awaiting human review can be registered on-chain."});
+      if(project.oracleAssessmentStatus!=="READY_FOR_HUMAN_REVIEW"||!project.oracleAssessmentId)return res.status(409).json({message:"A completed preliminary evidence-screening assessment is required before registration."});
+      if(project.blockchainRegistrationStatus==="CONFIRMED")return res.status(409).json({message:"Project is already registered on-chain."});
+      if(db.prepare("SELECT id FROM blockchain_operations WHERE operationType='PROJECT_REGISTRATION' AND projectId=? AND status IN ('PENDING','SUBMITTED')").get(projectId))return res.status(409).json({message:"A project-registration transaction is already pending."});
+      const wallet=walletFor(req.user.id);if(!wallet)throw new Error("Registrar must link and verify a wallet first.");
+      const ready=await chain.assertReady();await requireOperationalWallet(wallet,"PROJECT_REGISTRAR_ROLE",ready);
+      const projectRef=chain.projectReference(projectId),metadataURI="carbonchain://projects/"+projectId;
+      const onchain=await ready.contract.getProject(projectRef);
+      if(onchain.registered)throw new Error("This deterministic project reference is already registered on-chain. Reconcile the existing transaction before retrying.");
+      const data=chain.encodeProjectRegistration(projectRef,metadataURI);
+      const op=saveOp("PROJECT_REGISTRATION",req.user.id,wallet.address,{projectId,projectRef,metadataURI,data},projectId,null,null);
+      db.prepare("UPDATE projects SET blockchainProjectRef=?,blockchainRegistrationStatus='PENDING',blockchainChainId=?,blockchainContractAddress=? WHERE id=?")
+        .run(projectRef,ready.chainId,ready.cfg.contractAddress,projectId);
+      res.status(201).json({message:"Project registration transaction prepared. The contract allocates the token ID; the database will record it only after receipt confirmation.",projectRef,transaction:envelope(op,data)});
+    }catch(e){res.status(400).json({message:e.message||"Could not prepare project registration."});}
+  });
+
+  app.post("/api/blockchain/projects/:projectId/verification-intents",requireAuth,requireRole("reviewer","admin","master_admin"),async(req,res)=>{
+    try{
+      const projectId=Number(req.params.projectId),project=db.prepare("SELECT * FROM projects WHERE id=?").get(projectId);
+      if(!project)return res.status(404).json({message:"Project not found."});
+      if(project.status!=="Pending Verification"||project.cancelledAt)return res.status(409).json({message:"Project is not eligible for human verification."});
+      if(project.oracleAssessmentStatus!=="READY_FOR_HUMAN_REVIEW"||!project.oracleAssessmentId)return res.status(409).json({message:"A completed preliminary evidence-screening assessment is required before human verification."});
+      if(project.blockchainRegistrationStatus!=="CONFIRMED"||!project.blockchainProjectRef||!project.blockchainTokenId)return res.status(409).json({message:"Confirm on-chain project registration before verification."});
+      if(project.blockchainVerificationStatus==="CONFIRMED")return res.status(409).json({message:"Project is already verified on-chain."});
+      if(db.prepare("SELECT id FROM blockchain_operations WHERE operationType='PROJECT_VERIFICATION' AND projectId=? AND status IN ('PENDING','SUBMITTED')").get(projectId))return res.status(409).json({message:"A project-verification transaction is already pending."});
+      const wallet=walletFor(req.user.id);if(!wallet)throw new Error("Reviewer must link and verify a wallet first.");
+      const ready=await chain.assertReady();await requireOperationalWallet(wallet,"VERIFIER_ROLE",ready);
+      const onchain=await ready.contract.getProject(project.blockchainProjectRef);
+      if(!onchain.registered||!onchain.active||onchain.verified)throw new Error("On-chain project state is not eligible for first verification.");
+      const assessment=db.prepare("SELECT assessmentId,assessmentStatus,responseJson FROM oracle_assessments WHERE projectId=? AND assessmentId=?")
+        .get(projectId,project.oracleAssessmentId);
+      if(!assessment||assessment.assessmentStatus!=="READY_FOR_HUMAN_REVIEW")throw new Error("The latest evidence-screening record is missing or no longer eligible.");
+      let assessmentResponse;try{assessmentResponse=JSON.parse(assessment.responseJson);}catch{throw new Error("The stored Oracle assessment is not valid JSON.");}
+      const snapshot={
+        projectId,projectRef:project.blockchainProjectRef,
+        project:{name:project.name,type:project.type,location:project.location,description:project.description,carbonReduction:project.carbonReduction,evidence:project.evidence},
+        assessment:{assessmentId:assessment.assessmentId,status:assessment.assessmentStatus,response:assessmentResponse},
+        reviewerId:req.user.id
+      };
+      const verificationHash=chain.hashProjectSnapshot(snapshot),data=chain.encodeProjectVerification(project.blockchainProjectRef,verificationHash);
+      const op=saveOp("PROJECT_VERIFICATION",req.user.id,wallet.address,{projectId,projectRef:project.blockchainProjectRef,onchainTokenId:project.blockchainTokenId,verificationHash,data},projectId,project.blockchainTokenId,null);
+      db.prepare("UPDATE projects SET blockchainVerificationStatus='PENDING',blockchainVerificationHash=? WHERE id=?").run(verificationHash,projectId);
+      res.status(201).json({message:"Human-review digest prepared. The project will become Verified only after the exact on-chain verification event is confirmed.",verificationHash,transaction:envelope(op,data)});
+    }catch(e){res.status(400).json({message:e.message||"Could not prepare project verification."});}
+  });
+
   app.post("/api/master-admin/blockchain/issuance-cap-intents",requireAuth,requireRole("master_admin"),async(req,res)=>{
     try{
       const {wallet,ready}=await masterWallet(req.user.id);
       const projectId=Number(req.body.projectId),project=db.prepare("SELECT * FROM projects WHERE id=?").get(projectId);
       if(!project)return res.status(404).json({message:"Project not found."});
       if(project.status!=="Issued"||Number(project.tokenizedCredits)>0)return res.status(409).json({message:"Project must be issued and not already tokenized."});
+      if(project.blockchainRegistrationStatus!=="CONFIRMED"||project.blockchainVerificationStatus!=="CONFIRMED"||!project.blockchainTokenId)return res.status(409).json({message:"On-chain registration and human verification must be confirmed before setting an issuance cap."});
+      const onchainTokenId=String(project.blockchainTokenId);
       const cap=positiveInteger(project.issuedCredits,"Verified issued credit quantity");
       if(db.prepare("SELECT id FROM blockchain_operations WHERE operationType='ISSUANCE' AND projectId=? AND status IN ('PENDING','SUBMITTED','CONFIRMED')").get(projectId))return res.status(409).json({message:"An issuance operation already exists for this project."});
       if(db.prepare("SELECT id FROM blockchain_operations WHERE operationType='ISSUANCE_CAP' AND projectId=? AND status IN ('PENDING','SUBMITTED')").get(projectId))return res.status(409).json({message:"An issuance-cap transaction is already pending for this project."});
-      const currentCap=await ready.contract.issuanceCap(BigInt(projectId));
+      const currentCap=await ready.contract.issuanceCap(BigInt(onchainTokenId));
       if(currentCap===BigInt(cap))return res.status(409).json({message:"The exact Master Admin issuance cap is already set."});
-      const data=chain.encodeIssuanceCap(projectId,cap);
-      const op=saveOp("ISSUANCE_CAP",req.user.id,wallet.address,{projectId,onchainTokenId:String(projectId),cap,data},projectId,null,cap);
+      const data=chain.encodeIssuanceCap(onchainTokenId,cap);
+      const op=saveOp("ISSUANCE_CAP",req.user.id,wallet.address,{projectId,onchainTokenId,cap,data},projectId,null,cap);
       res.status(201).json({message:"Master Admin cap transaction prepared. No issuer can mint more or less than this approved amount.",transaction:envelope(op,data),currentCap:String(currentCap),approvedCap:cap});
     }catch(e){res.status(400).json({message:e.message});}
   });
@@ -141,6 +207,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       const id=Number(req.body.projectId),project=db.prepare("SELECT * FROM projects WHERE id=?").get(id);
       if(!project)return res.status(404).json({message:"Project not found."});
       if(project.status!=="Issued"||Number(project.tokenizedCredits)>0)return res.status(409).json({message:"Project must be issued and not already tokenized."});
+      if(project.blockchainRegistrationStatus!=="CONFIRMED"||project.blockchainVerificationStatus!=="CONFIRMED"||!project.blockchainTokenId)return res.status(409).json({message:"On-chain project registration and human verification must be confirmed before credit issuance."});
       if(db.prepare("SELECT id FROM blockchain_operations WHERE operationType='ISSUANCE' AND projectId=? AND status IN ('PENDING','SUBMITTED')").get(id))return res.status(409).json({message:"An issuance transaction is already pending for this project."});
       const credits=positiveInteger(project.issuedCredits,"Issued quantity"),price=Number(req.body.pricePerCredit);
       if(!Number.isFinite(price)||price<=0)return res.status(400).json({message:"A valid marketplace price is required."});
@@ -148,10 +215,11 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       if(!(await chain.hasRole("ISSUER_ROLE",issuer.address)))throw new Error("Master Admin has not delegated ISSUER_ROLE to this wallet.");
       const sellerId=project.ownerId||req.user.id,seller=walletFor(sellerId);if(!seller)throw new Error("Project owner must verify a wallet to receive credits.");
       const ready=await chain.assertReady();
-      const approvedCap=await ready.contract.issuanceCap(BigInt(id));
+      const onchainTokenId=String(project.blockchainTokenId);
+      const approvedCap=await ready.contract.issuanceCap(BigInt(onchainTokenId));
       if(approvedCap!==BigInt(credits))throw new Error("The Master Admin must set the exact on-chain issuance cap to "+credits+" before a delegated issuer can mint this project.");
-      const tokenId="CC-"+id+"-"+Date.now(),data=chain.encodeIssuance(seller.address,id,credits);
-      const op=saveOp("ISSUANCE",req.user.id,issuer.address,{projectId:id,sellerId,recipient:seller.address,tokenId,onchainTokenId:String(id),credits,price,data},id,tokenId,credits);
+      const tokenId="CC-"+id+"-"+Date.now(),data=chain.encodeIssuance(seller.address,onchainTokenId,credits);
+      const op=saveOp("ISSUANCE",req.user.id,issuer.address,{projectId:id,sellerId,recipient:seller.address,tokenId,onchainTokenId,credits,price,data},id,tokenId,credits);
       res.status(201).json({message:"Submit this transaction from the delegated issuer wallet. The database balance is created only after receipt verification.",tokenId,transaction:envelope(op,data)});
     }catch(e){res.status(400).json({message:e.message});}
   });
