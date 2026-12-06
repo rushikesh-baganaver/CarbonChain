@@ -3,7 +3,7 @@ const Database = require("better-sqlite3");
 
 function provisionMasterAdmin(db, email) {
   const normalizedEmail = String(email || "").trim().toLowerCase();
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(normalizedEmail)) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
     throw new Error("A valid registered account email is required.");
   }
   return db.transaction(() => {
@@ -17,7 +17,9 @@ function provisionMasterAdmin(db, email) {
 }
 
 if (require.main === module) {
-  const [email, databasePath, confirmation] = process.argv.slice(2);
+  const [email, databasePathOrConfirmation, maybeConfirmation] = process.argv.slice(2);
+  const databasePath = databasePathOrConfirmation === "--confirm" ? null : databasePathOrConfirmation;
+  const confirmation = databasePathOrConfirmation === "--confirm" ? databasePathOrConfirmation : maybeConfirmation;
   if (!email || confirmation !== "--confirm") {
     console.error("Usage: node scripts/provision-master-admin.js <registered-email> [database-path] --confirm");
     process.exitCode = 2;
