@@ -122,7 +122,12 @@ A future indexer must:
 ## 9. Current checkpoint
 
 - Created `feature/integrated-lifecycle-reconciliation` from PR #4's verified head.
-- Corrected the root README's stale statement that Solidity/MetaMask are not implemented.
-- Documented the missing on-chain registration/verification lifecycle and the PR #1/PR #4 incompatibilities.
+- Corrected the root README's stale blockchain implementation statements and documented the PR #1/PR #4 incompatibilities.
+- Added `PROJECT_REGISTRAR_ROLE` and `VERIFIER_ROLE` under Master Admin-only delegation.
+- Added contract project registration, contract-allocated token IDs, one-time human-verification digests, project status controls and verified-project issuance gating.
+- Preserved the immutable Master Admin root and allowed the root to perform lifecycle actions directly while delegated operators remain role-gated.
+- Extended the backend ABI/role adapter, added deterministic project references and snapshot hashing, added project registration/verification intents, added project schema migrations, and added receipt-event reconciliation.
+- Added safe handling for confirmed reverted lifecycle transactions: operation marked FAILED, no project status/balance advancement.
+- Added Hardhat lifecycle tests and backend adapter tests. Initial CI run #317 caught a duplicate `ready` declaration in the issuance route; this was corrected in the subsequent commit. CI run #318 is now in progress.
 - No merge, deployment, RPC configuration, secret use, or changes to `main` were made.
-- Next engineering task: implement project registration and verification in the PR #4 contract and its Hardhat tests, then adapt backend intents and receipt reconciliation.
+- Next engineering task: inspect run #318, fix any remaining failures, then complete local-chain end-to-end testing and external event indexing.
