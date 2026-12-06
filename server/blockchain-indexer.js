@@ -1,0 +1,122 @@
+const path = require("node:path");
+const Database = require("better-sqlite3");
+const chain = require("./blockchain");
+
+const CHUNK_SIZE = 1000;
+const ZERO = "0x0000000000000000000000000000000000000000";
+
+function ensureSchema(db) {
+  db.exec("CREATE TABLE IF NOT EXISTS blockchain_indexer_state (chainId INTEGER NOT NULL, contractAddress TEXT NOT NULL, lastBlock INTEGER NOT NULL DEFAULT 0, updatedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(chainId,contractAddress));" +
+    "CREATE TABLE IF NOT EXISTS blockchain_indexer_blocks (chainId INTEGER NOT NULL, contractAddress TEXT NOT NULL, blockNumber INTEGER NOT NULL, blockHash TEXT NOT NULL, PRIMARY KEY(chainId,contractAddress,blockNumber));" +
+    "CREATE TABLE IF NOT EXISTS blockchain_indexer_events (id INTEGER PRIMARY KEY AUTOINCREMENT, eventKey TEXT NOT NULL UNIQUE, chainId INTEGER NOT NULL, contractAddress TEXT NOT NULL, blockNumber INTEGER NOT NULL, blockHash TEXT NOT NULL, txHash TEXT NOT NULL, logIndex INTEGER NOT NULL, itemIndex INTEGER NOT NULL, eventName TEXT NOT NULL, tokenId TEXT NOT NULL, fromAddress TEXT NOT NULL, toAddress TEXT NOT NULL, amount TEXT NOT NULL, status TEXT NOT NULL, fromUserId INTEGER, toUserId INTEGER, createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);" +
+    "CREATE INDEX IF NOT EXISTS idx_blockchain_indexer_events_block ON blockchain_indexer_events(chainId,contractAddress,blockNumber,logIndex);");
+}
+
+function adjust(db, userId, tokenId, delta) {
+  const row = db.prepare("SELECT id,creditsOwned FROM portfolio WHERE userId=? AND tokenId=?").get(userId, tokenId);
+  if (!row) {
+    if (delta < 0) throw new Error("Cannot debit a missing portfolio holding.");
+    if (delta > 0) db.prepare("INSERT INTO portfolio(userId,tokenId,creditsOwned,totalSpent) VALUES(?,?,?,0)").run(userId,tokenId,delta);
+    return;
+  }
+  const next = Number(row.creditsOwned) + delta;
+  if (next < -1e-9) throw new Error("Portfolio balance would become negative.");
+  if (next <= 1e-9) db.prepare("DELETE FROM portfolio WHERE id=?").run(row.id);
+  else db.prepare("UPDATE portfolio SET creditsOwned=? WHERE id=?").run(next,row.id);
+}
+
+function applyTransfer(db, ctx, item) {
+  const key = [ctx.chainId,ctx.contractAddress.toLowerCase(),item.txHash.toLowerCase(),item.logIndex,item.itemIndex].join(":");
+  if (db.prepare("SELECT id FROM blockchain_indexer_events WHERE eventKey=?").get(key)) return "DUPLICATE";
+  const managed = db.prepare("SELECT id FROM blockchain_operations WHERE txHash=? AND status='CONFIRMED' LIMIT 1").get(item.txHash);
+  const token = db.prepare("SELECT tokenId FROM carbon_credits WHERE onchainTokenId=? AND chainId=? AND lower(contractAddress)=lower(?) LIMIT 1")
+    .get(item.tokenId,ctx.chainId,ctx.contractAddress);
+  let status = "REVIEW_REQUIRED", fromUserId = null, toUserId = null;
+  if (managed) status = "APP_MANAGED";
+  else if (token && item.fromAddress.toLowerCase() !== ZERO && item.toAddress.toLowerCase() !== ZERO) {
+    const from = db.prepare("SELECT userId FROM blockchain_wallets WHERE lower(address)=lower(?)").get(item.fromAddress);
+    const to = db.prepare("SELECT userId FROM blockchain_wallets WHERE lower(address)=lower(?)").get(item.toAddress);
+    const holding = from && db.prepare("SELECT creditsOwned FROM portfolio WHERE userId=? AND tokenId=?").get(from.userId,token.tokenId);
+    if (from && to && Number(from.userId)!==Number(to.userId) && holding && Number(holding.creditsOwned)+1e-9>=Number(item.amount)) {
+      adjust(db,from.userId,token.tokenId,-Number(item.amount));
+      adjust(db,to.userId,token.tokenId,Number(item.amount));
+      fromUserId=from.userId; toUserId=to.userId; status="APPLIED";
+    }
+  }
+  db.prepare("INSERT INTO blockchain_indexer_events(eventKey,chainId,contractAddress,blockNumber,blockHash,txHash,logIndex,itemIndex,eventName,tokenId,fromAddress,toAddress,amount,status,fromUserId,toUserId) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    .run(key,ctx.chainId,ctx.contractAddress,item.blockNumber,item.blockHash,item.txHash,item.logIndex,item.itemIndex,item.eventName,item.tokenId,item.fromAddress,item.toAddress,item.amount,status,fromUserId,toUserId);
+  return status;
+}
+
+function rollback(db, chainId, address, ancestor) {
+  const rows=db.prepare("SELECT * FROM blockchain_indexer_events WHERE chainId=? AND contractAddress=? AND blockNumber>? AND status='APPLIED' ORDER BY blockNumber DESC,logIndex DESC,itemIndex DESC").all(chainId,address,ancestor);
+  const tx=db.transaction(()=>{
+    for(const row of rows){
+      adjust(db,row.toUserId,row.tokenId,-Number(row.amount));
+      adjust(db,row.fromUserId,row.tokenId,Number(row.amount));
+    }
+    db.prepare("DELETE FROM blockchain_indexer_events WHERE chainId=? AND contractAddress=? AND blockNumber>?").run(chainId,address,ancestor);
+    db.prepare("DELETE FROM blockchain_indexer_blocks WHERE chainId=? AND contractAddress=? AND blockNumber>?").run(chainId,address,ancestor);
+    db.prepare("UPDATE blockchain_indexer_state SET lastBlock=? WHERE chainId=? AND contractAddress=?").run(ancestor,chainId,address);
+  });
+  tx();
+}
+
+async function syncExternalEvents(db, options={}) {
+  ensureSchema(db);
+  const ready=await chain.assertReady(), provider=ready.provider;
+  const address=ready.cfg.contractAddress, chainId=ready.chainId;
+  const latest=await provider.getBlockNumber();
+  const safeHead=latest-Number(options.confirmations||ready.cfg.confirmations||1)+1;
+  if(safeHead<0)return {scannedTo:0,applied:0,reviewRequired:0,appManaged:0};
+  const state=db.prepare("SELECT lastBlock FROM blockchain_indexer_state WHERE chainId=? AND contractAddress=?").get(chainId,address);
+  let cursor=state?Number(state.lastBlock):Number(options.startBlock||0);
+  if(state && cursor>0){
+    const saved=db.prepare("SELECT blockHash FROM blockchain_indexer_blocks WHERE chainId=? AND contractAddress=? AND blockNumber=?").get(chainId,address,cursor);
+    const current=await provider.getBlock(cursor);
+    if(!saved||!current||saved.blockHash.toLowerCase()!==current.hash.toLowerCase()){
+      let ancestor=-1;
+      for(let n=cursor;n>=Math.max(0,cursor-2000);n--){
+        const old=db.prepare("SELECT blockHash FROM blockchain_indexer_blocks WHERE chainId=? AND contractAddress=? AND blockNumber=?").get(chainId,address,n);
+        const now=await provider.getBlock(n);
+        if(old&&now&&old.blockHash.toLowerCase()===now.hash.toLowerCase()){ancestor=n;break;}
+      }
+      if(ancestor<0)throw new Error("Reorganization exceeds the 2,000-block recovery window. Manual recovery required.");
+      rollback(db,chainId,address,ancestor); cursor=ancestor;
+    }
+  }
+  const counts={applied:0,reviewRequired:0,appManaged:0,duplicates:0};
+  const topics=["TransferSingle","TransferBatch"].map(name=>chain.iface.getEvent(name).topicHash);
+  for(let start=cursor+1;start<=safeHead;start+=CHUNK_SIZE){
+    const end=Math.min(safeHead,start+CHUNK_SIZE-1);
+    const logs=await provider.getLogs({address,fromBlock:start,toBlock:end,topics:[topics]});
+    const blocks=[];
+    for(let n=start;n<=end;n++){const b=await provider.getBlock(n);if(b)blocks.push({n,hash:b.hash});}
+    const commit=db.transaction(()=>{
+      for(const b of blocks)db.prepare("INSERT INTO blockchain_indexer_blocks(chainId,contractAddress,blockNumber,blockHash) VALUES(?,?,?,?) ON CONFLICT(chainId,contractAddress,blockNumber) DO UPDATE SET blockHash=excluded.blockHash").run(chainId,address,b.n,b.hash);
+      for(const log of logs){
+        const parsed=chain.iface.parseLog(log); if(!parsed)continue;
+        const base={blockNumber:Number(log.blockNumber),blockHash:log.blockHash,txHash:log.transactionHash,logIndex:Number(log.index),eventName:parsed.name};
+        const items=parsed.name==="TransferSingle"
+          ? [{tokenId:String(parsed.args.id),fromAddress:parsed.args.from,toAddress:parsed.args.to,amount:String(parsed.args.value)}]
+          : parsed.args.ids.map((id,i)=>({tokenId:String(id),fromAddress:parsed.args.from,toAddress:parsed.args.to,amount:String(parsed.args.values[i])}));
+        for(let i=0;i<items.length;i++){
+          const result=applyTransfer(db,{chainId,contractAddress:address},{...base,...items[i],itemIndex:i});
+          if(result==="APPLIED")counts.applied++;
+          else if(result==="APP_MANAGED")counts.appManaged++;
+          else if(result==="DUPLICATE")counts.duplicates++;
+          else counts.reviewRequired++;
+        }
+      }
+      db.prepare("INSERT INTO blockchain_indexer_state(chainId,contractAddress,lastBlock) VALUES(?,?,?) ON CONFLICT(chainId,contractAddress) DO UPDATE SET lastBlock=excluded.lastBlock,updatedAt=CURRENT_TIMESTAMP").run(chainId,address,end);
+    });
+    commit(); cursor=end;
+  }
+  return {chainId,contractAddress:address,scannedTo:cursor,safeHead,...counts};
+}
+
+if(require.main===module){
+  const db=new Database(process.env.CARBONCHAIN_DB_PATH||path.join(__dirname,"carbonchain.db"));
+  syncExternalEvents(db).then(result=>{console.log(JSON.stringify(result,null,2));db.close();}).catch(error=>{console.error("Indexer stopped:",error.message);db.close();process.exitCode=1;});
+}
+module.exports={ensureSchema,syncExternalEvents,applyTransfer,rollback};
