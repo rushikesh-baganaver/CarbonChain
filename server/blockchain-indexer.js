@@ -70,7 +70,7 @@ async function syncExternalEvents(db, options={}) {
   const safeHead=latest-Number(options.confirmations||ready.cfg.confirmations||1)+1;
   if(safeHead<0)return {scannedTo:0,applied:0,reviewRequired:0,appManaged:0};
   const state=db.prepare("SELECT lastBlock FROM blockchain_indexer_state WHERE chainId=? AND contractAddress=?").get(chainId,address);
-  let cursor=state?Number(state.lastBlock):Number(options.startBlock||0);
+  let cursor=state?Number(state.lastBlock):Math.max(-1,Number(options.startBlock||0)-1);
   if(state && cursor>0){
     const saved=db.prepare("SELECT blockHash FROM blockchain_indexer_blocks WHERE chainId=? AND contractAddress=? AND blockNumber=?").get(chainId,address,cursor);
     const current=await provider.getBlock(cursor);
