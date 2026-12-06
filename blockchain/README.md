@@ -1,76 +1,82 @@
 # CarbonChain Blockchain Module
 
-This module introduces the first real on-chain component: an ERC-1155 carbon-credit contract with strict Master Admin governance.
+The blockchain module provides ERC-1155 carbon-credit tokens and a Master Admin-governed project lifecycle. The current implementation is on the isolated `feature/integrated-lifecycle-reconciliation` branch. It has not been merged into `main` or deployed to a public network.
 
-## Implemented in this milestone
+## Implemented contract workflow
 
-- ERC-1155 project-batch token IDs and per-ID supply tracking.
-- Issuance restricted to the delegated `ISSUER_ROLE`.
-- Standard ERC-1155 wallet-to-wallet transfers.
-- Holder-initiated retirement by burning credits.
-- Delegated marketplace transfers and delegated retirement, both requiring explicit holder operator approval.
-- Single immutable Master Admin root.
-- Master Admin-only delegation and immediate revocation of operational roles.
-- Master Admin emergency pause/unpause for issuance, transfers, and retirement.
-- Unique retirement references to prevent replayed retirement records.
-- Automated Hardhat tests for governance, issuance, transfers, burns, approvals, and pause controls.
+1. A Master Admin or delegated registrar registers a deterministic project reference and metadata URI.
+2. The contract allocates a unique ERC-1155 token ID and emits `ProjectRegistered`.
+3. A Master Admin or delegated verifier records a one-time verification digest for the project.
+4. The backend only marks the project Verified after it confirms the exact `ProjectVerificationRecorded` event.
+5. The Master Admin sets the exact issuance cap for the registered, active and verified project token.
+6. A Master Admin or delegated issuer mints exactly that approved quantity once.
+7. Holders transfer ERC-1155 credits directly, or approve a delegated marketplace operator.
+8. Holders retire credits by burning them. A delegated retirement operator requires both Master Admin delegation and holder approval.
+
+The contract includes project active/inactive state, replay-resistant retirement references, pause/unpause, supply tracking, and whole-credit token quantities.
 
 ## Governance model
 
-The deploying Master Admin address is permanently stored as `masterAdmin` and is the only holder of `DEFAULT_ADMIN_ROLE` and `MASTER_ADMIN_ROLE`. The contract intentionally does not expose inherited role-granting paths. Admins and Reviewers cannot grant, revoke, or escalate roles.
+The constructor-selected address is stored as immutable `masterAdmin` and is the sole holder of `DEFAULT_ADMIN_ROLE` and `MASTER_ADMIN_ROLE`.
 
-The Master Admin may delegate these operational roles:
+Only this root can grant or revoke operational roles, set issuance caps, or pause/unpause the platform. The root can perform project registration, verification, and issuance directly; other operators must hold the corresponding delegated role.
 
-| Role | Intended responsibility |
+| Role | Responsibility |
 |---|---|
-| `ADMIN_ROLE` | Platform operational administration |
-| `REVIEWER_ROLE` | Review/verification workflow |
-| `ISSUER_ROLE` | Mint approved project credits |
-| `MARKET_OPERATOR_ROLE` | Transfer credits for a holder after explicit ERC-1155 operator approval |
-| `RETIREMENT_OPERATOR_ROLE` | Burn on behalf of holders who explicitly approve the operator |
+| `ADMIN_ROLE` | Delegated platform operations |
+| `REVIEWER_ROLE` | Review-related operations |
+| `PROJECT_REGISTRAR_ROLE` | Register project references |
+| `VERIFIER_ROLE` | Record human-review digests and change project active status |
+| `ISSUER_ROLE` | Mint the exact Master Admin-approved credit quantity |
+| `MARKET_OPERATOR_ROLE` | Transfer on behalf of a holder after ERC-1155 approval |
+| `RETIREMENT_OPERATOR_ROLE` | Burn on behalf of a holder after ERC-1155 approval |
 
-Revocation is effective immediately for subsequent transactions. It cannot reverse transactions already confirmed on-chain.
+Revocation takes effect for subsequent contract calls. It cannot reverse a transaction that has already been confirmed. Admins and Reviewers cannot grant themselves roles or alter the root authority.
 
-## Important design boundaries
+**Root custody warning:** the current Master Admin address is immutable and has no recovery or rotation path. Choose and review the root custody model before any public deployment. No production key or seed phrase belongs in the backend or repository.
 
-- Transfers are actual ERC-1155 transfers. This contract does not yet implement paid marketplace escrow or settlement.
-- Retirement is an on-chain burn. A wallet can retire its own credits. A delegated retirement operator needs explicit ERC-1155 operator approval from the holder.
-- The Express/SQLite backend has a read-only RPC adapter, wallet verification, transaction-intent routes and event-based reconciliation for CarbonChain-initiated operations. The React UI can connect an injected EVM wallet, delegate roles and submit pending operations. Direct transfers or self-burns performed outside CarbonChain are not yet automatically indexed into SQLite.
-- No contract has been deployed. No RPC, private key, wallet, or chain is configured.
-- The contract does not certify environmental impact or establish that credits meet an external carbon standard.
-- ERC-1155 token IDs must be mapped to CarbonChain project records by the backend integration. The current prototype uses whole credit units.
+## Backend and frontend integration
 
-## Setup
+The Express backend validates chain ID, contract bytecode and Master Admin identity. It prepares project registration, verification, issuance-cap, issuance, transfer, approval, retirement and governance transaction intents. The user signs writes in MetaMask; the backend never stores wallet private keys.
 
-Requires Node.js 18.17+ and npm.
+Project registration and human verification are reconciled from their exact contract events. SQLite project status and token mappings advance only after a successful receipt meets the configured confirmation threshold. Confirmed reverted lifecycle transactions are marked failed without advancing project status or credit balances. Project evidence is frozen while verification is pending and after its on-chain verification is confirmed.
+
+The React UI exposes project registration and human-verification actions, pending wallet operations, Master Admin role delegation, holder approvals, marketplace transfers and retirement.
+
+## Important boundaries and remaining work
+
+- Blockchain activation remains disabled by default. No RPC endpoint, chain, contract address, public testnet or mainnet deployment is configured.
+- The current backend reconciles CarbonChain-initiated transactions. Direct external wallet transfers and self-burns are not yet automatically indexed into SQLite.
+- An idempotent external event indexer with confirmation/finality and reorg handling is still required.
+- Marketplace transfers move token ownership only. There is no INR payment gateway, escrow, settlement, refunds or dispute handling.
+- The Python Oracle checks submission completeness. It does not independently verify environmental impact or certify carbon credits.
+- The contract and backend have not received an independent security audit.
+- Browser bearer-token storage is not production-grade authentication.
+- Dependency vulnerabilities and operational recovery procedures still require review.
+
+## Local development
+
+Requires Node.js 22 or newer and npm.
 
 ```bash
 cd blockchain
 npm install
-npm test
 npm run compile
+npm test
 ```
 
-Run a local development chain in one terminal:
+Run a local Hardhat node in one terminal:
 
 ```bash
 npm run node
 ```
 
-Then, in another terminal:
+Deploy to that local node in another terminal:
 
 ```bash
 npm run deploy:local
 ```
 
-## Deployment safety
+Local deployment and local-chain testing are development activities only. Keep `BLOCKCHAIN_ENABLED=false` in the application until a deliberately selected network, deployed contract, chain ID, Master Admin address and security controls have been checked.
 
-Copy `.env.example` to `.env` only when preparing a testnet deployment. Never commit a private key. Do not set application blockchain activation flags or send transactions until the contract, chain ID, RPC, wallet ownership, and Master Admin address have been independently checked.
-
-## Next integration work
-
-1. Add a backend chain adapter with chain-ID and contract-address validation.
-2. Persist transaction intents and transaction hashes separately from simulated trade rows.
-3. Reconcile ERC-1155 transfer/burn events before marking marketplace trades or retirements complete.
-4. Add an explicit purchase escrow/payment design before claiming paid on-chain marketplace settlement.
-5. Run the backend and frontend test suites, then complete a full local-chain integration test.
+Never commit `.env`, RPC provider secrets, private keys or seed phrases. Public testnet deployment requires a separate explicit decision after local end-to-end QA.
