@@ -214,7 +214,6 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       const issuer=walletFor(req.user.id);if(!issuer)throw new Error("Issuer must verify a wallet.");
       const ready=await chain.assertReady();await requireOperationalWallet(issuer,"ISSUER_ROLE",ready);
       const sellerId=project.ownerId||req.user.id,seller=walletFor(sellerId);if(!seller)throw new Error("Project owner must verify a wallet to receive credits.");
-      const ready=await chain.assertReady();
       const onchainTokenId=String(project.blockchainTokenId);
       const approvedCap=await ready.contract.issuanceCap(BigInt(onchainTokenId));
       if(approvedCap!==BigInt(credits))throw new Error("The Master Admin must set the exact on-chain issuance cap to "+credits+" before a delegated issuer can mint this project.");
