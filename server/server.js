@@ -87,15 +87,8 @@ db.prepare("CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(ownerId)")
 db.prepare("CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, userId INTEGER NOT NULL, tokenHash TEXT NOT NULL UNIQUE, expiresAt TEXT NOT NULL, createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE)").run();
 db.prepare("CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(tokenHash)").run();
 
-// Recover the first registered account as master admin when an older database
-// predates the first-account role rule and no master admin exists yet.
-const existingMasterAdmin = db.prepare("SELECT id FROM users WHERE role = ? AND email IS NOT NULL LIMIT 1").get("master_admin");
-if (!existingMasterAdmin) {
-  const earliestRegisteredAccount = db.prepare("SELECT id FROM users WHERE email IS NOT NULL ORDER BY id ASC LIMIT 1").get();
-  if (earliestRegisteredAccount) {
-    db.prepare("UPDATE users SET role = ? WHERE id = ?").run("master_admin", earliestRegisteredAccount.id);
-  }
-}
+// Master Admin provisioning is an explicit operator action. Startup and public
+// registration must never infer root authority from account creation order.
 // Carbon credit tokens
 
 db.prepare(`
@@ -392,9 +385,7 @@ app.post("/api/auth/register", (req, res) => {
     const salt = crypto.randomBytes(16).toString("hex");
     const passwordHash = crypto.scryptSync(password, salt, 64).toString("hex");
     const createUser = db.transaction(() => {
-      const existingAccounts = db.prepare("SELECT COUNT(*) AS count FROM users WHERE email IS NOT NULL").get().count;
-      const role = existingAccounts === 0 ? "master_admin" : "user";
-      const result = db.prepare("INSERT INTO users (username, email, passwordHash, passwordSalt, role) VALUES (?, ?, ?, ?, ?)").run(username, email, passwordHash, salt, role);
+      const result = db.prepare("INSERT INTO users (username, email, passwordHash, passwordSalt, role) VALUES (?, ?, ?, ?, 'user')").run(username, email, passwordHash, salt);
       const firstAccount = db.prepare("SELECT id FROM users WHERE email IS NOT NULL ORDER BY id ASC LIMIT 1").get();
       if (firstAccount) {
         db.prepare("UPDATE projects SET ownerId = ? WHERE ownerId IS NULL").run(firstAccount.id);
@@ -406,7 +397,7 @@ app.post("/api/auth/register", (req, res) => {
     });
     const userId = createUser();
     const user = db.prepare("SELECT id, username, email, role FROM users WHERE id = ?").get(userId);
-    return res.status(201).json({ message: "Account created successfully.", user, token: createSession(userId) });
+    return res.status(201).json({ message: "Account created successfully. An operator must provision the initial Master Admin separately.", user, token: createSession(userId) });
   } catch (error) {
     if (error.code === "SQLITE_CONSTRAINT_UNIQUE") return res.status(409).json({ message: "That email address or display name is already registered." });
     return errorResponse(res, error, "Failed to create account.");
