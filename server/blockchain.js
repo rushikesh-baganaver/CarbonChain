@@ -29,6 +29,14 @@ const ABI = [
   "function issueCredits(address recipient,uint256 tokenId,uint256 amount)",
   "function issuanceCap(uint256 tokenId) view returns (uint256)",
   "function setProjectIssuanceCap(uint256 tokenId,uint256 cap)",
+  "function registerProject(bytes32 projectRef,string metadataURI) returns (uint256)",
+  "function recordProjectVerification(bytes32 projectRef,bytes32 verificationHash)",
+  "function setProjectStatus(bytes32 projectRef,bool active)",
+  "function getProject(bytes32 projectRef) view returns (uint256 tokenId,bool registered,bool verified,bool active,bytes32 verificationHash,string metadataURI)",
+  "function projectRefByTokenId(uint256 tokenId) view returns (bytes32)",
+  "event ProjectRegistered(bytes32 indexed projectRef,uint256 indexed tokenId,string metadataURI,address indexed registrar)",
+  "event ProjectVerificationRecorded(bytes32 indexed projectRef,uint256 indexed tokenId,bytes32 verificationHash,address indexed verifier)",
+  "event ProjectStatusChanged(bytes32 indexed projectRef,bool active,address indexed changedBy)",
   "function retireCredits(uint256 tokenId,uint256 amount,bytes32 retirementRef)",
   "function safeTransferFrom(address from,address to,uint256 id,uint256 amount,bytes data)",
   "function transferCreditsFrom(address holder,address recipient,uint256 tokenId,uint256 amount)",
@@ -129,6 +137,24 @@ function encodeRoleUpdate(address, roleName, enabled) {
   return iface.encodeFunctionData("setOperationalRole", [normalizeAddress(address), ROLE_HASHES[roleName], Boolean(enabled)]);
 }
 
+function projectReference(projectId) {
+  const id = Number(projectId);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error("A valid CarbonChain project ID is required.");
+  return keccak256(toUtf8Bytes("CarbonChainProject:" + id));
+}
+
+function encodeProjectRegistration(projectRef, metadataURI) {
+  return iface.encodeFunctionData("registerProject", [projectRef, String(metadataURI)]);
+}
+
+function encodeProjectVerification(projectRef, verificationHash) {
+  return iface.encodeFunctionData("recordProjectVerification", [projectRef, verificationHash]);
+}
+
+function hashProjectSnapshot(snapshot) {
+  return keccak256(toUtf8Bytes(JSON.stringify(snapshot)));
+}
+
 function encodeIssuanceCap(tokenId, cap) {
   return iface.encodeFunctionData("setProjectIssuanceCap", [BigInt(tokenId), BigInt(cap)]);
 }
@@ -181,6 +207,6 @@ async function verifyTransactionReceipt(txHash) {
 
 module.exports = {
   ABI, ROLE_NAMES, ROLE_HASHES, iface, config, getStatus, assertReady, getContract,
-  normalizeAddress, verifyWalletMessage, hasRole, encodeRoleUpdate, encodeIssuance, encodeIssuanceCap,
+  normalizeAddress, verifyWalletMessage, hasRole, encodeRoleUpdate, projectReference, encodeProjectRegistration, encodeProjectVerification, hashProjectSnapshot, encodeIssuance, encodeIssuanceCap,
   encodeRetirement, encodeTransfer, encodeDelegatedTransfer, encodeDelegatedRetirement, encodeApproval, verifyTransactionReceipt
 };
