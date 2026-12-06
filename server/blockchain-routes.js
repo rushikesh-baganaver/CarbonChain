@@ -73,7 +73,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
     }catch(e){res.status(400).json({message:e.message});}
   });
 
-  app.post("/api/blockchain/wallet/verify",requireAuth,(req,res)=>{
+  app.post("/api/blockchain/wallet/verify",requireAuth,async(req,res)=>{
     try{
       const c=db.prepare("SELECT * FROM blockchain_wallet_challenges WHERE id=? AND userId=?").get(Number(req.body.challengeId),req.user.id);
       if(!c||c.usedAt||new Date(c.expiresAt)<=new Date())return res.status(400).json({message:"Challenge is invalid, expired or already used."});
