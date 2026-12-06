@@ -379,6 +379,12 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       if(op.txHash&&op.txHash!==txHash)throw new Error("Transaction hash differs from the hash previously submitted for this operation.");
       const verified=await chain.verifyTransactionReceipt(txHash),ready=await chain.assertReady();
       const tx=await ready.provider.getTransaction(txHash);
+      // Bind every receipt outcome, including reverted transactions, to the
+      // exact authorized sender and CarbonChain contract before mutating state.
+      if(!tx||!tx.from||tx.from.toLowerCase()!==op.walletAddress.toLowerCase())throw new Error("Transaction sender does not match the authorized wallet.");
+      if(!tx.to||tx.to.toLowerCase()!==ready.cfg.contractAddress.toLowerCase())throw new Error("Transaction destination does not match the configured CarbonChain contract.");
+      if(p.data&&tx.data.toLowerCase()!==p.data.toLowerCase())throw new Error("Transaction calldata does not match the prepared operation.");
+      if(!verified.receipt||String(verified.receipt.hash||verified.receipt.transactionHash||"").toLowerCase()!==txHash.toLowerCase())throw new Error("Transaction receipt does not match the submitted transaction hash.");
       if(!verified.success){
         db.transaction(()=>{
           db.prepare("UPDATE blockchain_operations SET status='FAILED',txHash=?,chainId=?,blockNumber=?,errorMessage='Transaction reverted on-chain',updatedAt=CURRENT_TIMESTAMP WHERE id=?")
@@ -388,7 +394,6 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
         })();
         return res.status(409).json({message:"The transaction was confirmed as reverted. No project lifecycle or credit balance changes were applied.",txHash,blockNumber:verified.receipt.blockNumber});
       }
-      if(!tx||tx.from.toLowerCase()!==op.walletAddress.toLowerCase())throw new Error("Transaction sender does not match the authorized wallet.");
       const updateOp=(ev)=>db.prepare("UPDATE blockchain_operations SET status='CONFIRMED',txHash=?,chainId=?,blockNumber=?,logIndex=?,updatedAt=CURRENT_TIMESTAMP WHERE id=?").run(txHash,verified.chainId,verified.receipt.blockNumber,ev.logIndex,op.id);
       db.transaction(()=>{
         if(op.operationType==="PROJECT_REGISTRATION"){
