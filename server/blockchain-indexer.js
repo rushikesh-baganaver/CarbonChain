@@ -117,6 +117,6 @@ async function syncExternalEvents(db, options={}) {
 
 if(require.main===module){
   const db=new Database(process.env.CARBONCHAIN_DB_PATH||path.join(__dirname,"carbonchain.db"));
-  syncExternalEvents(db).then(result=>{console.log(JSON.stringify(result,null,2));db.close();}).catch(error=>{console.error("Indexer stopped:",error.message);db.close();process.exitCode=1;});
+  syncExternalEvents(db,{startBlock:Number(process.env.BLOCKCHAIN_DEPLOYMENT_BLOCK||0)}).then(result=>{console.log(JSON.stringify(result,null,2));db.close();}).catch(error=>{console.error("Indexer stopped:",error.message);db.close();process.exitCode=1;});
 }
 module.exports={ensureSchema,syncExternalEvents,applyTransfer,rollback};
