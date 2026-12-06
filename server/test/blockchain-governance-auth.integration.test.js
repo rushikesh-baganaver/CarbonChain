@@ -73,7 +73,10 @@ test("real HTTP authentication and database-backed roles protect Master Admin go
     try {
       db.prepare("UPDATE users SET role='admin' WHERE id=?").run(admin.user.id);
       db.prepare("UPDATE users SET role='reviewer' WHERE id=?").run(reviewer.user.id);
-      assert.equal(db.prepare("SELECT role FROM users WHERE id=?").get(master.user.id).role, "master_admin");
+      assert.equal(db.prepare("SELECT role FROM users WHERE id=?").get(master.user.id).role, "user");
+      // Simulate the separate, shell-only provisioning command. Public signup
+      // itself must never confer Master Admin authority.
+      db.prepare("UPDATE users SET role='master_admin' WHERE id=?").run(master.user.id);
     } finally {
       db.close();
     }
