@@ -81,6 +81,15 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       if(recovered.toLowerCase()!==c.walletAddress.toLowerCase())return res.status(403).json({message:"Wallet signature does not match the requested address."});
       const existingLink=db.prepare("SELECT userId FROM blockchain_wallets WHERE address=?").get(recovered);
       if(existingLink&&Number(existingLink.userId)!==Number(req.user.id))return res.status(409).json({message:"This wallet is already linked to another CarbonChain account. Unlink it from that account first."});
+      const currentWallet=walletFor(req.user.id);
+      if(req.user.role==="master_admin"&&currentWallet&&currentWallet.address.toLowerCase()!==recovered.toLowerCase()){
+        const protectedRecords=Number(db.prepare("SELECT COUNT(*) AS count FROM carbon_credits WHERE contractAddress IS NOT NULL").get().count)>0||
+          Number(db.prepare("SELECT COUNT(*) AS count FROM blockchain_operations WHERE status IN ('PENDING','SUBMITTED','CONFIRMED')").get().count)>0;
+        if(chain.config().enabled||protectedRecords){
+          const ready=chain.config().enabled?await chain.assertReady():null;
+          if(!ready||currentWallet.address.toLowerCase()===ready.masterAdmin.toLowerCase())return res.status(409).json({message:"The Master Admin root wallet is protected while blockchain mode or on-chain records are active. Do not replace it without a reviewed governance migration."});
+        }
+      }
       db.transaction(()=>{
         db.prepare("UPDATE blockchain_wallet_challenges SET usedAt=CURRENT_TIMESTAMP WHERE id=? AND usedAt IS NULL").run(c.id);
         db.prepare("INSERT INTO blockchain_wallets (userId,address) VALUES (?,?) ON CONFLICT(address) DO UPDATE SET verifiedAt=CURRENT_TIMESTAMP").run(req.user.id,recovered);
@@ -89,9 +98,21 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
     }catch(e){res.status(400).json({message:e.message||"Wallet verification failed."});}
   });
 
-  app.delete("/api/blockchain/wallet",requireAuth,(req,res)=>{
-    const r=db.prepare("DELETE FROM blockchain_wallets WHERE userId=?").run(req.user.id);
-    res.json({message:r.changes?"Wallet unlinked.":"No linked wallet was found."});
+  app.delete("/api/blockchain/wallet",requireAuth,async(req,res)=>{
+    try{
+      const wallet=walletFor(req.user.id);
+      if(!wallet)return res.json({message:"No linked wallet was found."});
+      const pending=db.prepare("SELECT id FROM blockchain_operations WHERE walletAddress=? AND status IN ('PENDING','SUBMITTED') LIMIT 1").get(wallet.address);
+      if(pending)return res.status(409).json({message:"This wallet has a pending blockchain operation. Reconcile it before unlinking."});
+      const protectedRecords=Number(db.prepare("SELECT COUNT(*) AS count FROM carbon_credits WHERE contractAddress IS NOT NULL").get().count)>0||
+        Number(db.prepare("SELECT COUNT(*) AS count FROM blockchain_operations WHERE status IN ('PENDING','SUBMITTED','CONFIRMED')").get().count)>0;
+      if(req.user.role==="master_admin"&&(chain.config().enabled||protectedRecords)){
+        const ready=chain.config().enabled?await chain.assertReady():null;
+        if(!ready||wallet.address.toLowerCase()===ready.masterAdmin.toLowerCase())return res.status(409).json({message:"The Master Admin root wallet is protected while blockchain mode or on-chain records are active. Do not unlink it without a reviewed governance migration."});
+      }
+      const r=db.prepare("DELETE FROM blockchain_wallets WHERE userId=?").run(req.user.id);
+      res.json({message:r.changes?"Wallet unlinked.":"No linked wallet was found."});
+    }catch(e){res.status(400).json({message:e.message||"Could not unlink wallet."});}
   });
 
   async function masterWallet(userId){
