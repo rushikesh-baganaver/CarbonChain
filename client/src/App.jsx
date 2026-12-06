@@ -1097,7 +1097,6 @@ function App() {
             ["notifications", `Notifications${unreadNotifications ? ` (${unreadNotifications})` : ""}`],
             ["blockchain", "Blockchain"],
             ...(isStaff ? [["cancellations", "Cancellation Log"]] : []),
-            ["blockchain", "Blockchain"],
             ...(isMasterAdmin ? [["accounts", "Accounts"]] : []),
           ].map(([page, label]) => (
             <button key={page} type="button" className={currentPage === page ? "active" : ""} onClick={() => setCurrentPage(page)}>{label}</button>
@@ -1114,52 +1113,7 @@ function App() {
           cancellations: "Project Cancellation Log",
           accounts: "Account Management",
           blockchain: "Blockchain & Wallet Governance",
-          blockchain: "Blockchain & Wallet Governance",
         })[currentPage]}</h2>
-
-        {currentPage === "blockchain" && (
-          <section className="section-card">
-            <div className="section-header">
-              <h2>Blockchain connection</h2>
-              <button type="button" onClick={fetchBlockchain} disabled={blockchainBusy}>Refresh status</button>
-            </div>
-            <p><strong>Status:</strong> {blockchainStatus?.message || "Checking blockchain configuration..."}</p>
-            <p><strong>Mode:</strong> {blockchainStatus?.enabled ? "Enabled" : "Disabled"} · <strong>Network:</strong> {blockchainStatus?.chainId || "Not configured"}</p>
-            {blockchainStatus?.contractAddress && <p><strong>Contract:</strong> <code>{blockchainStatus.contractAddress}</code></p>}
-            {blockchainStatus?.masterAdmin && <p><strong>Immutable Master Admin:</strong> <code>{blockchainStatus.masterAdmin}</code></p>}
-            <p><strong>Linked wallet:</strong> {blockchainStatus?.wallet?.address ? <code>{blockchainStatus.wallet.address}</code> : "No wallet linked"}</p>
-            <div className="action-row">
-              <button type="button" onClick={connectBlockchainWallet} disabled={blockchainBusy}>Connect / verify wallet</button>
-              {blockchainStatus?.wallet && <button type="button" className="secondary" onClick={async()=>{await apiFetch(API_URL+"/blockchain/wallet",{method:"DELETE"});await fetchBlockchain();}} disabled={blockchainBusy}>Unlink wallet</button>}
-            </div>
-            <p className="muted">Wallet signatures prove ownership. CarbonChain never asks for or stores your seed phrase or private key. A wallet transaction is only sent after MetaMask asks you to approve it.</p>
-            {blockchainStatus?.enabled && !blockchainStatus?.connected && <p className="warning">Blockchain mode is enabled, but the configured RPC or contract could not be verified. Do not submit transactions until this is resolved.</p>}
-            <hr />
-            <div className="section-header"><h3>Transactions awaiting your wallet</h3><button type="button" onClick={fetchBlockchain} disabled={blockchainBusy}>Refresh</button></div>
-            {blockchainOperations.length === 0 ? <p>No pending blockchain operations for this account.</p> : (
-              <div className="table-wrap"><table><thead><tr><th>Operation</th><th>ID</th><th>Wallet that must sign</th><th>Action</th></tr></thead><tbody>
-                {blockchainOperations.map(op=><tr key={op.id}><td>{op.operationType.replaceAll("_"," ")}</td><td>#{op.id}</td><td><code>{op.transaction?.from}</code></td><td><button type="button" onClick={()=>executeBlockchainOperation(op.id)} disabled={blockchainBusy || (!op.txHash && blockchainStatus?.wallet?.address?.toLowerCase() !== op.transaction?.from?.toLowerCase())}>{op.txHash ? "Confirm submitted" : blockchainStatus?.wallet?.address?.toLowerCase() === op.transaction?.from?.toLowerCase() ? "Review & sign" : "Waiting for signer"}</button></td></tr>)}
-              </tbody></table></div>
-            )}
-            {isMasterAdmin && (
-              <>
-                <hr />
-                <div className="section-header"><h3>Master Admin contract controls</h3></div>
-                <p>Only the immutable Master Admin wallet can delegate or revoke on-chain roles. Admins and Reviewers cannot change this authority.</p>
-                <div className="action-row">
-                  <button type="button" onClick={()=>setBlockchainPause("pause")} disabled={blockchainBusy || !blockchainStatus?.connected || blockchainStatus?.paused}>Emergency pause</button>
-                  <button type="button" onClick={()=>setBlockchainPause("unpause")} disabled={blockchainBusy || !blockchainStatus?.connected || !blockchainStatus?.paused}>Unpause</button>
-                </div>
-                <h3>Operational role delegation</h3>
-                {blockchainRoles.length === 0 ? <p>Connect the Master Admin root wallet and refresh to load verified wallet accounts.</p> : (
-                  <div className="table-wrap"><table><thead><tr><th>Account</th><th>Application role</th><th>Wallet</th><th>On-chain permissions</th></tr></thead><tbody>
-                    {blockchainRoles.map(account=><tr key={account.id}><td>{account.username}</td><td>{account.role}</td><td>{account.address ? <code>{account.address}</code> : "Not linked"}</td><td>{account.address ? ["ADMIN_ROLE","REVIEWER_ROLE","ISSUER_ROLE","PROJECT_REGISTRAR_ROLE","VERIFIER_ROLE","MARKET_OPERATOR_ROLE","RETIREMENT_OPERATOR_ROLE"].map(role=><div key={role} className="role-control"><span>{role.replace("_ROLE","")}</span><button type="button" onClick={()=>changeBlockchainRole(account.id,role,!account.assigned?.[role])} disabled={blockchainBusy || account.role==="master_admin"}>{account.assigned?.[role] ? "Revoke" : "Grant"}</button><strong>{account.assigned?.[role] ? "Active" : "Off"}</strong></div>) : "Wallet verification required"}</td></tr>)}
-                  </tbody></table></div>
-                )}
-              </>
-            )}
-          </section>
-        )}
 
         {currentPage === "blockchain" && (
           <section className="section-card">
