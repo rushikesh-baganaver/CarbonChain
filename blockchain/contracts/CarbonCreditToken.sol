@@ -169,7 +169,7 @@ contract CarbonCreditToken is ERC1155, ERC1155Supply, AccessControl, Pausable {
 
     function setProjectStatus(bytes32 projectRef, bool active)
         external
-        onlyRole(VERIFIER_ROLE)
+        onlyMasterAdminOrRole(VERIFIER_ROLE)
         whenNotPaused
     {
         Project storage project = _projects[projectRef];
