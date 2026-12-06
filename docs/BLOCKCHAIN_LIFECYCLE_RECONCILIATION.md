@@ -128,6 +128,7 @@ A future indexer must:
 - Preserved the immutable Master Admin root and allowed the root to perform lifecycle actions directly while delegated operators remain role-gated.
 - Extended the backend ABI/role adapter, added deterministic project references and snapshot hashing, added project registration/verification intents, added project schema migrations, and added receipt-event reconciliation.
 - Added safe handling for confirmed reverted lifecycle transactions: operation marked FAILED, no project status/balance advancement.
-- Added Hardhat lifecycle tests and backend adapter tests. Initial CI run #317 caught a duplicate `ready` declaration in the issuance route; this was corrected in the subsequent commit. CI run #318 is now in progress.
+- Added Hardhat lifecycle tests and backend adapter tests, including deterministic project-reference hashing and Master Admin direct lifecycle authority. The React UI now exposes project registration and human-verification transactions and lists the new delegated roles. The Master Admin root wallet is protected against accidental unlink/replacement while chain-linked records or blockchain mode are active, and wallets with pending operations cannot be unlinked.
+- CI run #327 passed all three jobs: backend tests/syntax and frontend production build, Python Oracle tests, and Solidity compile/14+ governance/lifecycle tests. Run #328 also passed all three jobs after the initial UI integration. Run #329 is checking the pending-state UI refinement.
 - No merge, deployment, RPC configuration, secret use, or changes to `main` were made.
-- Next engineering task: inspect run #318, fix any remaining failures, then complete local-chain end-to-end testing and external event indexing.
+- Next engineering task: inspect run #329, then complete local-chain end-to-end testing and build the external ERC-1155 event indexer with reorg-safe reconciliation.
