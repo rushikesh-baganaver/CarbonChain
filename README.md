@@ -3,9 +3,9 @@
 
 CarbonChain is a student project exploring how environmental projects and carbon credits could be managed through a transparent digital workflow.
 
-The prototype currently uses a React frontend, an Express backend, and an SQLite database. It supports account registration and login, user-owned project registration and editing, preliminary Python evidence screening, reviewer-gated approval and issuance, a simulated carbon-credit marketplace, buyer portfolios, purchases, administrator-reviewed retirement requests, and retirement records.
+The prototype uses a React frontend, an Express backend, SQLite, a Python evidence-screening service, and an ERC-1155/Hardhat blockchain module on the active feature branch. The application includes account and project workflows, preliminary evidence screening, staff review, a simulated marketplace, wallet ownership verification, Master Admin-governed blockchain operations, on-chain credit transfers and retirement workflows.
 
-> **Important project status:** This is a local development prototype. Email/password accounts and server-side sessions are implemented, with passwords hashed using Node.js scrypt and session tokens stored hashed in SQLite. The frontend currently stores the bearer token in browser local storage, so this is not production-grade authentication. Credit issuance and trading are simulated in SQLite. The Python service performs preliminary completeness checks only and does not verify real environmental impact. Solidity smart contracts, blockchain transactions, email verification, password reset, and MetaMask integration are not implemented. This is not a certified carbon registry or production carbon-credit marketplace.
+> **Important project status:** This is an academic development prototype, not a production carbon registry or certified carbon-credit marketplace. The current blockchain feature branch contains an ERC-1155 contract, MetaMask transaction workflows, wallet verification, delegated role governance, issuance, marketplace transfers and retirement. The latest PR #4 contract does not yet contain the on-chain project-registration and human-verification lifecycle that exists in the older PR #1 implementation; that functionality is being reconciled before either PR is merged. Blockchain activation remains disabled by default, and no public testnet or mainnet deployment has been performed. The Python service performs preliminary completeness screening only; it does not independently verify environmental impact. The browser currently stores the bearer session token in local storage, so authentication is not production-grade. Email verification, password reset, payment settlement/escrow, external-chain event indexing, and an independent security audit remain outstanding.
 
 ---
 
@@ -84,7 +84,7 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 | Version control | Git, GitHub | Used |
 | Evidence-screening service | Python, FastAPI | Integrated preliminary completeness screening |
 | Smart contracts | Solidity, OpenZeppelin ERC-1155 | Implemented, not deployed |
-| Blockchain development | Hardhat | Contract and test suite added; execution pending CI |
+| Blockchain development | Hardhat | Contract and test suite added; latest recorded CI run passed |
 | Wallet connection | Injected EVM wallet / MetaMask | Wallet verification and transaction UI implemented |
 | Blockchain network | EVM-compatible RPC | Not configured or deployed |
 
@@ -280,7 +280,7 @@ This is a proposed design, not a description of an implemented Python service. T
 
 ## 8. Blockchain integration status
 
-The feature branch now contains an initial integrated blockchain workflow:
+The active PR #4 feature branch contains an integrated ERC-1155 operations workflow, but project lifecycle integration is not yet complete:
 
 - ERC-1155 project-batch token contract with whole-credit token quantities.
 - One immutable Master Admin root. Only this address can delegate or revoke operational roles or pause/unpause the contract.
@@ -293,13 +293,17 @@ The feature branch now contains an initial integrated blockchain workflow:
 - Transaction hashes, chain IDs, block numbers and event log indexes are persisted for reconciliation.
 - Emergency pause/unpause controls and a pending-operation wallet UI.
 
+### Lifecycle reconciliation currently in progress
+
+The current PR #4 contract does not yet register project references or record human verification hashes on-chain. Those capabilities exist in the older PR #1 branch, but its contract and backend interfaces differ materially from PR #4. The implementation must be reconciled into one coherent contract/API/database workflow. Do not merge either draft PR until this work and its tests are complete.
+
 ### Still not deployed or production-ready
 
 Blockchain activation remains **off by default**. No RPC endpoint, network, contract address or wallet has been configured, and no public testnet or mainnet transaction has been sent. The backend checks chain ID, contract code, contract root and receipt events when configured.
 
 The marketplace transfers ownership only. It does not provide paid escrow, INR settlement, refunds, dispute handling or payment-provider integration. The demo price and trade ledger are not proof that money changed hands. The contract and backend have not yet passed a full independent security audit. ERC-1155 credits currently use whole-number units.
 
-Before testnet use: install dependencies, run the contract and backend tests, review the contract and API, deploy only to a chosen test network, verify the deployed bytecode and immutable Master Admin address, then configure the server using `server/.env.blockchain.example`. Never place a wallet private key or seed phrase in the server or repository.
+Before testnet use: reconcile project registration and human verification, complete local-chain end-to-end tests, add external ERC-1155 event indexing with reorg-safe reconciliation, review Master Admin wallet recovery/custody, run dependency and security reviews, and only then consider a separately approved testnet deployment. Verify deployed bytecode and the immutable Master Admin address before configuring the server. Never place a wallet private key or seed phrase in the server or repository.
 
 ## 9. Automated repository checks
 
