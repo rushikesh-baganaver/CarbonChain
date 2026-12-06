@@ -359,6 +359,15 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       if(op.txHash&&op.txHash!==txHash)throw new Error("Transaction hash differs from the hash previously submitted for this operation.");
       const verified=await chain.verifyTransactionReceipt(txHash),ready=await chain.assertReady();
       const tx=await ready.provider.getTransaction(txHash);
+      if(!verified.success){
+        db.transaction(()=>{
+          db.prepare("UPDATE blockchain_operations SET status='FAILED',txHash=?,chainId=?,blockNumber=?,errorMessage='Transaction reverted on-chain',updatedAt=CURRENT_TIMESTAMP WHERE id=?")
+            .run(txHash,verified.chainId,verified.receipt.blockNumber,op.id);
+          if(op.operationType==="PROJECT_REGISTRATION")db.prepare("UPDATE projects SET blockchainRegistrationStatus='FAILED' WHERE id=? AND blockchainRegistrationStatus='PENDING'").run(p.projectId);
+          if(op.operationType==="PROJECT_VERIFICATION")db.prepare("UPDATE projects SET blockchainVerificationStatus='FAILED' WHERE id=? AND blockchainVerificationStatus='PENDING'").run(p.projectId);
+        })();
+        return res.status(409).json({message:"The transaction was confirmed as reverted. No project lifecycle or credit balance changes were applied.",txHash,blockNumber:verified.receipt.blockNumber});
+      }
       if(!tx||tx.from.toLowerCase()!==op.walletAddress.toLowerCase())throw new Error("Transaction sender does not match the authorized wallet.");
       const updateOp=(ev)=>db.prepare("UPDATE blockchain_operations SET status='CONFIRMED',txHash=?,chainId=?,blockNumber=?,logIndex=?,updatedAt=CURRENT_TIMESTAMP WHERE id=?").run(txHash,verified.chainId,verified.receipt.blockNumber,ev.logIndex,op.id);
       db.transaction(()=>{
