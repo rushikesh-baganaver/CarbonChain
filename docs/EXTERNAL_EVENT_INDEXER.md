@@ -8,7 +8,7 @@ From the repository root, after installing server dependencies and configuring t
 
     npm run index:blockchain --prefix server
 
-Set CARBONCHAIN_DB_PATH to use a different SQLite database. The default is server/carbonchain.db.
+Set CARBONCHAIN_DB_PATH to use a different SQLite database. The default is server/carbonchain.db. Set BLOCKCHAIN_DEPLOYMENT_BLOCK to the contract deployment block so the first scan does not start at genesis. If omitted, the worker starts at block 0.
 
 ## Safety behavior
 
