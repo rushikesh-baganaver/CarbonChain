@@ -212,7 +212,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       const credits=positiveInteger(project.issuedCredits,"Issued quantity"),price=Number(req.body.pricePerCredit);
       if(!Number.isFinite(price)||price<=0)return res.status(400).json({message:"A valid marketplace price is required."});
       const issuer=walletFor(req.user.id);if(!issuer)throw new Error("Issuer must verify a wallet.");
-      if(!(await chain.hasRole("ISSUER_ROLE",issuer.address)))throw new Error("Master Admin has not delegated ISSUER_ROLE to this wallet.");
+      const ready=await chain.assertReady();await requireOperationalWallet(issuer,"ISSUER_ROLE",ready);
       const sellerId=project.ownerId||req.user.id,seller=walletFor(sellerId);if(!seller)throw new Error("Project owner must verify a wallet to receive credits.");
       const ready=await chain.assertReady();
       const onchainTokenId=String(project.blockchainTokenId);
