@@ -3,7 +3,7 @@ name: CarbonChain CI
 on:
   workflow_dispatch:
   push:
-    branches: [main, feature/onchain-marketplace-retirement, feature/onchain-marketplace-retirement-final, feature/onchain-marketplace-retirement-qa, feature/integrated-lifecycle-reconciliation, test/master-admin-governance-security]
+    branches: [main, feature/onchain-marketplace-retirement, feature/onchain-marketplace-retirement-final, feature/onchain-marketplace-retirement-qa, feature/integrated-lifecycle-reconciliation, test/master-admin-governance-security, hardening/stage-1-governance-provisioning]
   pull_request:
     branches: [main]
 
