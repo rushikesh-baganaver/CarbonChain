@@ -177,3 +177,67 @@ The effect journal must cover three distinct classes without conflating them:
 3. **Confirmed business effects:** the operation-specific confirmation write sets in Section 2.1.
 
 The journal should record the exact operation ID, operation type, chain ID, contract address, transaction hash, block number, event log index, schema/version, and typed row-scoped before/after images for every mutable business row touched across these phases. Inserted rows need their exact primary keys and an explicit before-state of "absent"; deleted rows need their full before-image. Recovery must preserve immutable audit evidence and must quarantine when row versions, dependent operations, or later user activity prevent a provably safe reverse/replay. The journal itself must be written atomically with each relevant phase, not retroactively reconstructed from current database state.
+
+## 4.5 Concrete journal schema proposal
+
+Use a journal header plus ordered row-effect records. Do not use a single opaque whole-database snapshot.
+
+### Header: `blockchain_operation_journals`
+
+| Column | Purpose |
+|---|---|
+| `id` | Stable journal primary key |
+| `operationId` | Unique FK/reference to the exact `blockchain_operations.id` |
+| `schemaVersion` | Integer version for the serialized effect format |
+| `operationType` | Immutable copy of the operation type at capture time |
+| `chainId`, `contractAddress`, `txHash`, `blockNumber`, `logIndex` | Canonical receipt coordinates; nullable until available |
+| `state` | Explicit state: `CAPTURING`, `APPLIED`, `REVERSED`, `REPLAYED`, or `QUARANTINED` |
+| `createdAt`, `updatedAt` | Audit timestamps |
+| `recoverySetId` | Optional identifier grouping operations handled by one reorg recovery unit |
+
+Enforce one header per operation. A legacy operation with no journal must never be assigned a fabricated before-image.
+
+### Row effects: `blockchain_operation_effect_rows`
+
+Each record represents one row and one phase-specific field mutation:
+
+- `id`, `journalId`, `sequence`
+- `phase`: `INTENT`, `SUBMISSION`, `CONFIRMATION`, or `FAILURE`
+- `tableName`: strict allowlist only, never arbitrary SQL input
+- `rowKeyJson`: exact primary-key identity, including composite keys where applicable
+- `fieldMaskJson`: exact columns changed by this effect
+- `beforeJson`, `afterJson`: values for only the masked columns; SQL NULL at the row level means the row was absent before an insert or absent after a delete, while JSON `null` represents an actual SQL NULL field
+- `beforeHash`, `afterHash`: hashes of canonicalized row-key + field-mask + image data for compare-before-restore checks
+- `effectKind`: `INSERT`, `UPDATE`, or `DELETE`
+- `dependencyGroup`: optional typed dependency key for related rows such as a project/token batch, trade pair, or retirement set
+- `createdAt`
+
+Unique constraints should prevent duplicate sequence numbers within a journal and duplicate capture of the same phase/table/row/field set. The implementation must use prepared statements and a fixed table/column allowlist. The JSON payload is data, never executable SQL.
+
+### State transitions
+
+- Intent transaction: create/ensure the journal header and record before/after images for intent-time writes in the same SQLite transaction as those writes.
+- Submission transaction: append submission lifecycle evidence. Keep the transaction hash and chain coordinates as immutable audit facts; do not erase them during reversal.
+- Successful receipt transaction: validate the exact receipt event, capture before-images, perform business writes, capture after-images, update the operation to `CONFIRMED`, and move the journal to `APPLIED`, all atomically.
+- Reverted receipt transaction: capture the failure-derived project status changes and operation failure transition in the same transaction; keep the journal distinguishable from a successful business-effect journal.
+- Reorg recovery: first validate every affected journal and all expected current after-images. Reverse only if every effect in the recovery unit passes validation. Reverse operations in descending block/log/operation order. If any row conflicts, quarantine the entire dependency/recovery set without partial changes.
+- Canonical replay: apply replacement canonical effects in ascending order, exactly once, and mark journal state `REPLAYED` only after all row effects and indexer cursor changes commit together.
+
+The operation row is special: never restore it wholesale to its old `PENDING` image. Preserve transaction hashes, receipt coordinates, error history and audit identity, while using an explicit reorg state such as `REORG_REVIEW_REQUIRED` or a later dedicated `ORPHANED` state. Master Admin governance state is never synthesized or changed by journal recovery.
+
+### Compare-before-restore rules
+
+A before/after image alone is not permission to overwrite current data. Before reversal, the current values for every field in the recorded field mask must match the journal's after-image. For inserted rows, the exact row must still match the recorded after-image. For deleted rows, restoration is allowed only if the key is still absent. Any mismatch indicates a later mutation or dependency and requires quarantine.
+
+Use field-level images rather than replacing complete rows so unrelated fields changed after confirmation are not overwritten. However, a field-level match does not prove dependency safety: the operation dependency graph must also show that all later dependent operations are included and reversed first. If that cannot be proven, quarantine.
+
+### Initial implementation slice
+
+Implement the journal infrastructure and tests first, then integrate **PROJECT_REGISTRATION** as the first operation type because its effects are bounded to one existing `projects` row plus its operation lifecycle record. The first slice must cover:
+- intent-time project reference and pending registration fields;
+- successful confirmation fields, including token ID and receipt coordinates;
+- reverted receipt transition from pending to failed;
+- missing journal, malformed image, duplicate capture and row-version conflict;
+- an injected failure proving journal rows, project changes and operation status roll back atomically.
+
+Do not enable automatic reorg reversal for any operation type until that type's full lifecycle and dependency tests pass. Other operation types remain fail-closed and quarantined.
