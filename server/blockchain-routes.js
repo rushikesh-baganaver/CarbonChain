@@ -372,6 +372,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       const op=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(Number(req.params.id));
       if(!op)return res.status(404).json({message:"Operation not found."});
       if(op.status==="CONFIRMED")return res.status(409).json({message:"Operation is already confirmed."});
+      if(op.status==="REORG_REVIEW_REQUIRED")return res.status(409).json({message:"This operation was affected by a detected chain reorganization and is quarantined. Do not resubmit or reconfirm it until its application effects have been manually reconciled."});
       const p=payloadFor(op),wallet=walletFor(req.user.id);
       const allowed=op.requestedBy===req.user.id||(wallet&&wallet.address.toLowerCase()===op.walletAddress.toLowerCase())||p.sellerId===req.user.id||req.user.role==="master_admin";
       if(!allowed)return res.status(403).json({message:"You cannot confirm this operation."});
