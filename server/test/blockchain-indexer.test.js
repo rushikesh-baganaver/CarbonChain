@@ -85,6 +85,7 @@ test("reorg quarantines app-managed operations without deleting history or movin
 test("reorg reverses ordinary externally applied transfers once", () => {
   const db=fixture();
   const address="0x0000000000000000000000000000000000000009";
+  db.prepare("UPDATE portfolio SET creditsOwned=14 WHERE userId=1 AND tokenId='CC-1'").run();
   db.prepare("INSERT INTO portfolio(userId,tokenId,creditsOwned,totalSpent) VALUES(2,'CC-1',6,0)").run();
   db.prepare("INSERT INTO blockchain_indexer_events(eventKey,chainId,contractAddress,blockNumber,blockHash,txHash,logIndex,itemIndex,eventName,tokenId,fromAddress,toAddress,amount,status,fromUserId,toUserId) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'APPLIED',1,2)")
     .run("external-event",31337,address,20,"0x"+"22".repeat(32),"0x"+"33".repeat(32),0,0,"TransferSingle","CC-1",
