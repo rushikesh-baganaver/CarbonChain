@@ -141,3 +141,39 @@ These are separate workstreams and should not be mixed into the first reorg patc
 - Do not enable blockchain, configure public RPC deployment, deploy contracts, or merge to `main`.
 - Preserve local databases, backups, dependencies and any uncommitted local work.
 - Never claim tests passed unless they were actually run and the output was inspected.
+
+## 2.2 Intent-time and submission-time write-set inventory (source-mapped)
+
+The confirmation write set is not the complete lifecycle write set. The route source was also traced from each intent creation through wallet submission and receipt confirmation. The following writes occur **before** a transaction is confirmed and therefore must not be confused with canonical-chain effects.
+
+| Intent / operation | Writes before confirmation | Journal and recovery treatment |
+|---|---|---|
+| All operation types via `saveOp()` | Inserts one `blockchain_operations` row with operation type, requester, wallet, serialized payload, project/token/quantity references and initial `PENDING` status. | Treat this row as the durable operation/intent record. A journal entry for confirmed effects must reference this exact operation ID; do not snapshot secrets or signatures from payloads. |
+| Transaction submission (all operation types) | Changes the operation from `PENDING` to `SUBMITTED`, records transaction hash and chain ID. | This is lifecycle metadata, not a business-table effect. Preserve submitted hash/chain metadata as audit evidence even if the receipt is later orphaned. |
+| `PROJECT_REGISTRATION` | Sets `projects.blockchainProjectRef`, `blockchainRegistrationStatus='PENDING'`, chain ID and contract address. | These fields are intent-time state. On failure/orphan recovery, restore only if the row still matches the exact expected pending/confirmed version and no later registration attempt or dependent operation superseded it. |
+| `PROJECT_VERIFICATION` | Sets `projects.blockchainVerificationStatus='PENDING'` and `blockchainVerificationHash`. | Preserve the prior verification status/hash in the journal. A later review or retry can make blind restoration unsafe. |
+| Holder-signed `MARKET_TRANSFER` | Inserts a `notifications` row for the seller, indicating that the transfer needs the seller's wallet signature. | Notification is an application-side intent artifact, not proof of a transfer. Preserve it as audit/history or mark it stale; do not delete it as if it were a confirmed trade. |
+| `RETIREMENT` (holder-signed or delegated operator) | Sets `retirement_requests.retirementReference` and `onchainReference` before the burn is submitted. | Capture both prior values and the new values. Restore only with row/version checks; request approval and status may have changed independently. |
+| `ROLE_UPDATE`, `PLATFORM_CONTROL`, `APPROVAL`, `ISSUANCE_CAP`, `ISSUANCE`, delegated `MARKET_TRANSFER` | Apart from the shared `blockchain_operations` insert, no additional business-table write was found at intent creation. | Do not invent local role, pause, approval, cap, issuance, or ownership changes before the matching receipt is confirmed. |
+
+Wallet challenge creation, verified wallet linking/unlinking, and wallet verification metadata also write `blockchain_wallet_challenges` / `blockchain_wallets`. These are identity/linkage workflows rather than effects of a particular confirmed blockchain operation. They should remain outside an operation-effect rollback unless a separately specified wallet-linking transaction is introduced.
+
+### Failed receipt path
+
+When a submitted transaction is mined but reverts, the route:
+- updates the matching `blockchain_operations` row to `FAILED`, retaining transaction hash, chain ID and block number;
+- for `PROJECT_REGISTRATION`, changes `projects.blockchainRegistrationStatus` from `PENDING` to `FAILED` only when it is still pending;
+- for `PROJECT_VERIFICATION`, changes `projects.blockchainVerificationStatus` from `PENDING` to `FAILED` only when it is still pending;
+- does not apply the successful confirmation business effects.
+
+A failed receipt can itself be removed by a later chain reorganisation. The failed operation's status and the conditional project status changes therefore need an explicit journal/audit record too. Reorg handling must not simply set a failed project back to pending: it must verify that the project still has the exact failure-derived state and that no later intent or human workflow superseded it. Keep the reverted transaction's receipt metadata as audit evidence.
+
+### Combined lifecycle inventory conclusion
+
+The effect journal must cover three distinct classes without conflating them:
+
+1. **Intent preparation effects:** pending project fields, retirement reference fields and seller notification rows, plus the operation row itself.
+2. **Submission/receipt lifecycle metadata:** submitted/failed/confirmed operation status and transaction coordinates.
+3. **Confirmed business effects:** the operation-specific confirmation write sets in Section 2.1.
+
+The journal should record the exact operation ID, operation type, chain ID, contract address, transaction hash, block number, event log index, schema/version, and typed row-scoped before/after images for every mutable business row touched across these phases. Inserted rows need their exact primary keys and an explicit before-state of "absent"; deleted rows need their full before-image. Recovery must preserve immutable audit evidence and must quarantine when row versions, dependent operations, or later user activity prevent a provably safe reverse/replay. The journal itself must be written atomically with each relevant phase, not retroactively reconstructed from current database state.
