@@ -300,12 +300,9 @@ CarbonChain is an academic prototype for exploring system design. It does not is
 
 Real-world credit claims require credible measurement, reporting, independent verification, safeguards against double counting, and compliance with applicable standards and laws.
 
-## 11. Contributors
+## 11. Contributor(s)
 
 - Rushikesh Baganaver
-- Nikhil More
-- Torati Ganga Vinod
-- Mohammad Sahil
 - Samiksha Gawali
 
 ---
