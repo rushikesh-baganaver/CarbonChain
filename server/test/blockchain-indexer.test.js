@@ -99,3 +99,22 @@ test("reorg reverses ordinary externally applied transfers once", () => {
   assert.equal(db.prepare("SELECT lastBlock FROM blockchain_indexer_state WHERE chainId=31337 AND contractAddress=?").get(address).lastBlock,19);
   db.close();
 });
+
+
+test("managed transaction matching is case-insensitive and remains quarantined", () => {
+  const db=fixture();
+  const storedHash=("0x"+"ab".repeat(32)).toLowerCase();
+  const ctx={chainId:31337,contractAddress:"0x0000000000000000000000000000000000000009"};
+  db.prepare("INSERT INTO blockchain_operations(txHash,status) VALUES(?,'CONFIRMED')").run(storedHash);
+  const item={txHash:storedHash.toUpperCase().replace("0X","0x"),logIndex:8,itemIndex:0,eventName:"TransferSingle",
+    blockNumber:13,blockHash:"0x"+"cd".repeat(32),tokenId:"7",
+    fromAddress:"0x0000000000000000000000000000000000000001",
+    toAddress:"0x0000000000000000000000000000000000000002",amount:"5"};
+  assert.equal(indexer.applyTransfer(db,ctx,item),"APP_MANAGED");
+  db.prepare("UPDATE blockchain_operations SET status='REORG_REVIEW_REQUIRED' WHERE txHash=?").run(storedHash);
+  const retry={...item,txHash:storedHash.toUpperCase().replace("0X","0x"),logIndex:9};
+  assert.equal(indexer.applyTransfer(db,ctx,retry),"APP_MANAGED");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM blockchain_indexer_events WHERE status='APP_MANAGED'").get().n,2);
+  assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE userId=1 AND tokenId='CC-1'").get().creditsOwned,20);
+  db.close();
+});
