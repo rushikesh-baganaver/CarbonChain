@@ -9,7 +9,7 @@ function fixture() {
     CREATE TABLE portfolio(id INTEGER PRIMARY KEY AUTOINCREMENT,userId INTEGER,tokenId TEXT,creditsOwned REAL,totalSpent REAL);
     CREATE TABLE blockchain_wallets(userId INTEGER,address TEXT);
     CREATE TABLE carbon_credits(tokenId TEXT,onchainTokenId TEXT,chainId INTEGER,contractAddress TEXT);
-    CREATE TABLE blockchain_operations(id INTEGER PRIMARY KEY,txHash TEXT,status TEXT);
+    CREATE TABLE blockchain_operations(id INTEGER PRIMARY KEY,txHash TEXT,status TEXT,errorMessage TEXT);
   `);
   indexer.ensureSchema(db);
   db.prepare("INSERT INTO blockchain_wallets(userId,address) VALUES(1,?),(2,?)")
