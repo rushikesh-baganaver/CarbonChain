@@ -303,7 +303,6 @@ Real-world credit claims require credible measurement, reporting, independent ve
 ## 11. Contributor(s)
 
 - Rushikesh Baganaver
-- Samiksha Gawali
 
 ---
 
