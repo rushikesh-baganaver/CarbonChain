@@ -49,15 +49,39 @@ function applyTransfer(db, ctx, item) {
 }
 
 function rollback(db, chainId, address, ancestor) {
-  const rows=db.prepare("SELECT * FROM blockchain_indexer_events WHERE chainId=? AND contractAddress=? AND blockNumber>? AND status='APPLIED' ORDER BY blockNumber DESC,logIndex DESC,itemIndex DESC").all(chainId,address,ancestor);
+  // App-managed confirmations update several application tables in the
+  // confirmation route. The indexer intentionally does not apply those events,
+  // so it cannot safely reverse them using portfolio deltas alone.
+  // Until a complete before/after effect journal exists, fail closed and keep
+  // the old cursor and event history intact for manual reconciliation.
+  const managed = db.prepare(
+    "SELECT id,txHash,blockNumber FROM blockchain_indexer_events WHERE chainId=? AND lower(contractAddress)=lower(?) AND blockNumber>? AND status='APP_MANAGED' ORDER BY blockNumber DESC,logIndex DESC,itemIndex DESC"
+  ).all(chainId,address,ancestor);
+  if (managed.length) {
+    const quarantine = db.transaction(() => {
+      db.prepare("CREATE TABLE IF NOT EXISTS blockchain_reorg_incidents (id INTEGER PRIMARY KEY AUTOINCREMENT,chainId INTEGER NOT NULL,contractAddress TEXT NOT NULL,ancestorBlock INTEGER NOT NULL,txHash TEXT NOT NULL,blockNumber INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'REVIEW_REQUIRED',createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(chainId,contractAddress,txHash,blockNumber))").run();
+      const insert = db.prepare("INSERT OR IGNORE INTO blockchain_reorg_incidents(chainId,contractAddress,ancestorBlock,txHash,blockNumber) VALUES(?,?,?,?,?)");
+      const markEvent = db.prepare("UPDATE blockchain_indexer_events SET status='REORG_REVIEW_REQUIRED' WHERE id=?");
+      const markOperation = db.prepare("UPDATE blockchain_operations SET status='REORG_REVIEW_REQUIRED',errorMessage='Canonical-chain reorganization detected; application effects require manual reconciliation.' WHERE lower(txHash)=lower(?) AND status='CONFIRMED'");
+      for (const row of managed) {
+        insert.run(chainId,address,ancestor,row.txHash,row.blockNumber);
+        markEvent.run(row.id);
+        markOperation.run(row.txHash);
+      }
+    });
+    quarantine();
+    throw new Error("Reorganization includes app-managed CarbonChain operations. Their multi-table database effects were quarantined for manual reconciliation; indexer cursor and block history were preserved.");
+  }
+
+  const rows=db.prepare("SELECT * FROM blockchain_indexer_events WHERE chainId=? AND lower(contractAddress)=lower(?) AND blockNumber>? AND status='APPLIED' ORDER BY blockNumber DESC,logIndex DESC,itemIndex DESC").all(chainId,address,ancestor);
   const tx=db.transaction(()=>{
     for(const row of rows){
       adjust(db,row.toUserId,row.tokenId,-Number(row.amount));
       adjust(db,row.fromUserId,row.tokenId,Number(row.amount));
     }
-    db.prepare("DELETE FROM blockchain_indexer_events WHERE chainId=? AND contractAddress=? AND blockNumber>?").run(chainId,address,ancestor);
-    db.prepare("DELETE FROM blockchain_indexer_blocks WHERE chainId=? AND contractAddress=? AND blockNumber>?").run(chainId,address,ancestor);
-    db.prepare("UPDATE blockchain_indexer_state SET lastBlock=? WHERE chainId=? AND contractAddress=?").run(ancestor,chainId,address);
+    db.prepare("DELETE FROM blockchain_indexer_events WHERE chainId=? AND lower(contractAddress)=lower(?) AND blockNumber>?").run(chainId,address,ancestor);
+    db.prepare("DELETE FROM blockchain_indexer_blocks WHERE chainId=? AND lower(contractAddress)=lower(?) AND blockNumber>?").run(chainId,address,ancestor);
+    db.prepare("UPDATE blockchain_indexer_state SET lastBlock=? WHERE chainId=? AND lower(contractAddress)=lower(?)").run(ancestor,chainId,address);
   });
   tx();
 }
