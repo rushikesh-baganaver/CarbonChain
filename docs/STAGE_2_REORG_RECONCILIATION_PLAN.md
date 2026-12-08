@@ -31,6 +31,26 @@ Observed facts:
 5. The current indexer test suite covers external transfer application, duplicate detection, review quarantine, and avoiding double-application of a confirmed CarbonChain operation. It does not currently exercise an app-managed transaction being removed by a reorg.
 6. The current CI push-branch allowlist did not include a Stage 2 branch. This branch adds its own explicit entry so its test runs are visible.
 
+## 2.1 Confirmation write-set inventory (source-mapped)
+
+The successful confirmation route was mapped operation-by-operation before designing the journal. The following tables are directly written by the current confirmation handler; `blockchain_operations` is updated for every successful operation with its confirmed receipt coordinates.
+
+| Operation type | Application tables written by confirmation | Reorg dependency concerns |
+|---|---|---|
+| `PROJECT_REGISTRATION` | `projects`, `blockchain_operations` | Registration reference and token ID can be prerequisites for issuance and verification. Reverse only if no surviving dependent operation uses them. |
+| `PROJECT_VERIFICATION` | `projects`, `blockchain_operations` | Verification state may gate issuance; preserve later state transitions and audit history. |
+| `APPROVAL` | `blockchain_operations` | Approval is an on-chain wallet/operator permission. Do not invent a local approval state or reverse unrelated wallet state. |
+| `ROLE_UPDATE` | `blockchain_operations` | Chain role state is governed by Master Admin. Reorg recovery must not grant/revoke roles itself; canonical chain replay and governance checks remain authoritative. |
+| `ISSUANCE_CAP` | `blockchain_operations` | Cap is an on-chain governance setting. Do not synthesize a local cap or override a later Master Admin action. |
+| `ISSUANCE` | `carbon_credits`, `credit_price_history`, `portfolio`, `projects`, `blockchain_operations` | New credit batch, initial price history and owner holding are created. Later trades, retirements, price changes or external transfers can depend on these rows. |
+| `MARKET_TRANSFER` | `portfolio` (seller and buyer), `carbon_credits`, `trades` (seller and buyer), `blockchain_operations` | Availability is decremented and two trade rows are created. Later transfers/retirements or price/listing changes make blind restoration unsafe. |
+| `RETIREMENT` | `portfolio`, `retirements`, `projects`, `retirement_requests`, `blockchain_operations` | Retirement ledger rows, project totals/status, request completion and holder balance change together. A completed retirement may have downstream reporting references. |
+| `PLATFORM_CONTROL` | `blockchain_operations` | Pause state is on-chain. Recovery must not bypass Master Admin control or directly force the platform state. |
+
+A reverted transaction follows a separate failure path: it updates `blockchain_operations` and may change a pending project registration or verification status to `FAILED`. This path also needs explicit journal/audit treatment if the project lifecycle status is to be restored after a later reorg of the receipt itself.
+
+**Journal implication:** a single generic portfolio delta is insufficient. The journal needs typed, row-scoped before/after images for every written record, including row identity and absence/presence for inserted/deleted rows. It must also capture dependency/version checks so a rollback cannot erase later valid activity. For trade and retirement ledger inserts, the journal must preserve the exact inserted row IDs and distinguish immutable audit evidence from reversible operational state. Where dependencies exist, recovery should quarantine the full dependent set unless the canonical replay plan proves a safe reverse/replay order.
+
 ## 3. Required correctness properties
 
 The implementation must satisfy all of the following:
