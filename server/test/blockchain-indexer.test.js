@@ -60,3 +60,41 @@ test("confirmed CarbonChain operations are not double-applied", () => {
   assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE userId=1 AND tokenId='CC-1'").get().creditsOwned,20);
   db.close();
 });
+
+
+test("reorg quarantines app-managed operations without deleting history or moving the cursor", () => {
+  const db=fixture();
+  const txHash="0x"+ "90".repeat(32);
+  const address="0x0000000000000000000000000000000000000009";
+  db.prepare("INSERT INTO blockchain_operations(id,txHash,status) VALUES(9,?,'CONFIRMED')").run(txHash);
+  db.prepare("INSERT INTO blockchain_indexer_state(chainId,contractAddress,lastBlock) VALUES(31337,?,20)").run(address);
+  db.prepare("INSERT INTO blockchain_indexer_blocks(chainId,contractAddress,blockNumber,blockHash) VALUES(31337,?,19,?)").run(address,"0x"+"11".repeat(32));
+  db.prepare("INSERT INTO blockchain_indexer_events(eventKey,chainId,contractAddress,blockNumber,blockHash,txHash,logIndex,itemIndex,eventName,tokenId,fromAddress,toAddress,amount,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'APP_MANAGED')")
+    .run("managed-event",31337,address,20,"0x"+"22".repeat(32),txHash,0,0,"TransferSingle","7",
+      "0x0000000000000000000000000000000000000001",
+      "0x0000000000000000000000000000000000000002","5");
+  assert.throws(() => indexer.rollback(db,31337,address,19), /quarantined for manual reconciliation/);
+  assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=9").get().status,"REORG_REVIEW_REQUIRED");
+  assert.equal(db.prepare("SELECT status FROM blockchain_indexer_events WHERE eventKey='managed-event'").get().status,"REORG_REVIEW_REQUIRED");
+  assert.equal(db.prepare("SELECT lastBlock FROM blockchain_indexer_state WHERE chainId=31337 AND contractAddress=?").get(address).lastBlock,20);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM blockchain_indexer_blocks WHERE blockNumber=19").get().n,1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM blockchain_reorg_incidents").get().n,1);
+  db.close();
+});
+
+test("reorg reverses ordinary externally applied transfers once", () => {
+  const db=fixture();
+  const address="0x0000000000000000000000000000000000000009";
+  db.prepare("INSERT INTO portfolio(userId,tokenId,creditsOwned,totalSpent) VALUES(2,'CC-1',6,0)").run();
+  db.prepare("INSERT INTO blockchain_indexer_events(eventKey,chainId,contractAddress,blockNumber,blockHash,txHash,logIndex,itemIndex,eventName,tokenId,fromAddress,toAddress,amount,status,fromUserId,toUserId) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'APPLIED',1,2)")
+    .run("external-event",31337,address,20,"0x"+"22".repeat(32),"0x"+"33".repeat(32),0,0,"TransferSingle","CC-1",
+      "0x0000000000000000000000000000000000000001",
+      "0x0000000000000000000000000000000000000002","6");
+  db.prepare("INSERT INTO blockchain_indexer_state(chainId,contractAddress,lastBlock) VALUES(31337,?,20)").run(address);
+  db.prepare("INSERT INTO blockchain_indexer_blocks(chainId,contractAddress,blockNumber,blockHash) VALUES(31337,?,20,?)").run(address,"0x"+"22".repeat(32));
+  indexer.rollback(db,31337,address,19);
+  assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE userId=1 AND tokenId='CC-1'").get().creditsOwned,20);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM portfolio WHERE userId=2 AND tokenId='CC-1'").get().n,0);
+  assert.equal(db.prepare("SELECT lastBlock FROM blockchain_indexer_state WHERE chainId=31337 AND contractAddress=?").get(address).lastBlock,19);
+  db.close();
+});
