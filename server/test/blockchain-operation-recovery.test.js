@@ -220,20 +220,13 @@ test("rejects a confirmed legacy operation whose receipt coordinates are incompl
 test("rejects journals that do not declare dependency-group coverage", () => {
   const db = fixture();
   try {
-    const txHash = "0x" + "c1".repeat(32);
-    const id = db.prepare(`
-      INSERT INTO blockchain_operations(operationType,status,txHash,chainId,blockNumber,logIndex,updatedAt)
-      VALUES('PLATFORM_CONTROL','CONFIRMED',?,31337,105,6,'t1')
-    `).run(txHash).lastInsertRowid;
-    const operation = db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(id);
-    journal.recordEffect(db, operation, {
-      phase: "CONFIRMATION", tableName: "blockchain_operations", rowKey: { id },
-      fields: { status: true, txHash: true, chainId: true, blockNumber: true, logIndex: true, updatedAt: true },
-      before: { status: "SUBMITTED", txHash, chainId: 31337, blockNumber: null, logIndex: null, updatedAt: "t1" },
-      after: operation
-    });
-    journal.setReceiptMetadata(db, id, { chainId: CHAIN, contractAddress: CONTRACT, txHash, blockNumber: 105, logIndex: 6 }, "APPLIED");
-    assert.throws(() => plan(db, [id]), /without dependency-group coverage/);
+    const op = addConfirmedOperation(db, { blockNumber: 105, logIndex: 6, beforeCredits: 100, afterCredits: 90, txSuffix: "c1" });
+    db.prepare(`
+      UPDATE blockchain_operation_effect_rows
+      SET dependencyGroup=NULL
+      WHERE journalId=(SELECT id FROM blockchain_operation_journals WHERE operationId=?)
+    `).run(op.id);
+    assert.throws(() => plan(db, [op.id]), /without dependency-group coverage/);
   } finally {
     db.close();
   }
@@ -242,21 +235,15 @@ test("rejects journals that do not declare dependency-group coverage", () => {
 test("rejects deleted-row journal effects that omit part of the database row", () => {
   const db = fixture();
   try {
-    const txHash = "0x" + "c2".repeat(32);
-    const id = db.prepare(`
-      INSERT INTO blockchain_operations(operationType,status,txHash,chainId,blockNumber,logIndex,updatedAt)
-      VALUES('MARKET_TRANSFER','CONFIRMED',?,31337,105,6,'t1')
-    `).run(txHash).lastInsertRowid;
-    const operation = db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(id);
+    const op = addConfirmedOperation(db, { blockNumber: 105, logIndex: 6, beforeCredits: 100, afterCredits: 90, txSuffix: "c2" });
     const before = db.prepare("SELECT * FROM portfolio WHERE id=10").get();
     db.prepare("DELETE FROM portfolio WHERE id=10").run();
-    journal.recordEffect(db, operation, {
+    journal.recordEffect(db, db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id), {
       phase: "CONFIRMATION", tableName: "portfolio", rowKey: { id: 10 },
       fields: { creditsOwned: true }, before: { creditsOwned: before.creditsOwned }, after: null,
       effectKind: "DELETE", dependencyGroup: "PORTFOLIO:2:token-7"
     });
-    journal.setReceiptMetadata(db, id, { chainId: CHAIN, contractAddress: CONTRACT, txHash, blockNumber: 105, logIndex: 6 }, "APPLIED");
-    assert.throws(() => plan(db, [id]), /DELETE effect without a complete before-image/);
+    assert.throws(() => plan(db, [op.id]), /DELETE effect without a complete before-image/);
   } finally {
     db.close();
   }
