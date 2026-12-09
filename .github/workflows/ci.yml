@@ -8,6 +8,24 @@ on:
     branches: [main]
 
 jobs:
+  sqlite-recovery-integration:
+    name: SQLite migration and recovery integration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Install backend dependencies
+        run: npm install --prefix server
+      - name: Run durable SQLite recovery integration tests
+        working-directory: server
+        run: node --test test/blockchain-recovery-stage-one.integration.test.js
+
   python-oracle-tests:
     runs-on: ubuntu-latest
     steps:
