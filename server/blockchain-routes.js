@@ -621,9 +621,6 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
           const totals=db.prepare("SELECT issuedCredits,retiredCredits FROM projects WHERE id=?").get(request.projectId);
           if(Number(totals.issuedCredits)>0&&Number(totals.retiredCredits)>=Number(totals.issuedCredits))db.prepare("UPDATE projects SET status='Retired' WHERE id=?").run(request.projectId);
           updateOp(ev);
-        }else if(op.operationType==="PLATFORM_CONTROL"){
-          const ev=event(verified,"PlatformPauseChanged",a=>a.paused===(p.action==="pause")&&a.changedBy.toLowerCase()===op.walletAddress.toLowerCase());
-          if(!ev)throw new Error("Expected PlatformPauseChanged event not found.");updateOp(ev);
         }else throw new Error("This operation type is not supported by the confirmation endpoint.");
       })();
       res.json({message:"Receipt verified and database reconciled.",txHash,chainId:verified.chainId,blockNumber:verified.receipt.blockNumber});
