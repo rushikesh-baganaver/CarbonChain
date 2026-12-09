@@ -627,18 +627,63 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
         }else if(op.operationType==="MARKET_TRANSFER"){
           const ev=event(verified,"TransferSingle",a=>a.from.toLowerCase()===p.sellerAddress.toLowerCase()&&a.to.toLowerCase()===p.buyerAddress.toLowerCase()&&a.id===BigInt(p.onchainTokenId)&&a.value===BigInt(op.quantity));
           if(!ev)throw new Error("Expected ERC-1155 TransferSingle event not found.");
+          const dependency="TOKEN:"+op.tokenId;
           const seller=db.prepare("SELECT * FROM portfolio WHERE userId=? AND tokenId=?").get(p.sellerId,op.tokenId);
           if(!seller||Number(seller.creditsOwned)<Number(op.quantity))throw new Error("Seller database balance is insufficient.");
-          const total=Number(op.quantity)*Number(p.price);
+          const sellerBefore=seller;
           db.prepare("UPDATE portfolio SET creditsOwned=creditsOwned-? WHERE id=?").run(op.quantity,seller.id);
-          db.prepare("DELETE FROM portfolio WHERE id=? AND creditsOwned<=0").run(seller.id);
+          const sellerAfterUpdate=db.prepare("SELECT * FROM portfolio WHERE id=?").get(seller.id);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:seller.id},
+            fields:{creditsOwned:true},before:sellerBefore,after:sellerAfterUpdate,dependencyGroup:dependency});
+          if(Number(sellerAfterUpdate.creditsOwned)<=0){
+            db.prepare("DELETE FROM portfolio WHERE id=? AND creditsOwned<=0").run(seller.id);
+            operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:seller.id},
+              fields:{id:true,userId:true,tokenId:true,creditsOwned:true,totalSpent:true},
+              before:sellerAfterUpdate,after:null,effectKind:"DELETE",dependencyGroup:dependency});
+          }
           const buyer=db.prepare("SELECT * FROM portfolio WHERE userId=? AND tokenId=?").get(p.buyerId,op.tokenId);
-          if(buyer)db.prepare("UPDATE portfolio SET creditsOwned=creditsOwned+? WHERE id=?").run(op.quantity,buyer.id);
-          else db.prepare("INSERT INTO portfolio (userId,tokenId,creditsOwned,totalSpent) VALUES (?,?,?,?)").run(p.buyerId,op.tokenId,op.quantity,total);
-          const avail=db.prepare("UPDATE carbon_credits SET availableCredits=availableCredits-? WHERE tokenId=? AND availableCredits>=?").run(op.quantity,op.tokenId,op.quantity);
+          const total=Number(op.quantity)*Number(p.price);
+          if(buyer){
+            db.prepare("UPDATE portfolio SET creditsOwned=creditsOwned+? WHERE id=?").run(op.quantity,buyer.id);
+            const buyerAfter=db.prepare("SELECT * FROM portfolio WHERE id=?").get(buyer.id);
+            operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:buyer.id},
+              fields:{creditsOwned:true},before:buyer,after:buyerAfter,dependencyGroup:dependency});
+          }else{
+            const buyerId=db.prepare("INSERT INTO portfolio (userId,tokenId,creditsOwned,totalSpent) VALUES (?,?,?,?)")
+              .run(p.buyerId,op.tokenId,op.quantity,total).lastInsertRowid;
+            const buyerAfter=db.prepare("SELECT * FROM portfolio WHERE id=?").get(buyerId);
+            operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:buyerId},
+              fields:{id:true,userId:true,tokenId:true,creditsOwned:true,totalSpent:true},
+              before:null,after:buyerAfter,effectKind:"INSERT",dependencyGroup:dependency});
+          }
+          const creditBefore=db.prepare("SELECT * FROM carbon_credits WHERE tokenId=?").get(op.tokenId);
+          if(!creditBefore)throw new Error("Credit batch disappeared before marketplace reconciliation.");
+          const avail=db.prepare("UPDATE carbon_credits SET availableCredits=availableCredits-? WHERE tokenId=? AND availableCredits>=?")
+            .run(op.quantity,op.tokenId,op.quantity);
           if(avail.changes!==1)throw new Error("Marketplace availability changed before reconciliation.");
-          db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,estimatedValue,type,paymentStatus,txHash,chainId) VALUES (?,?,?,?,0,?,'SELL','NOT_SETTLED',?,?)").run(p.sellerId,op.tokenId,op.quantity,p.price,total,txHash,verified.chainId);
-          db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,estimatedValue,type,paymentStatus,txHash,chainId) VALUES (?,?,?,?,0,?,'BUY','NOT_SETTLED',?,?)").run(p.buyerId,op.tokenId,op.quantity,p.price,total,txHash,verified.chainId);updateOp(ev);
+          const creditAfter=db.prepare("SELECT * FROM carbon_credits WHERE tokenId=?").get(op.tokenId);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"carbon_credits",rowKey:{id:creditBefore.id},
+            fields:{availableCredits:true},before:creditBefore,after:creditAfter,dependencyGroup:dependency});
+          const sellTradeId=db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,estimatedValue,type,paymentStatus,txHash,chainId) VALUES (?,?,?,?,0,?,'SELL','NOT_SETTLED',?,?)")
+            .run(p.sellerId,op.tokenId,op.quantity,p.price,total,txHash,verified.chainId).lastInsertRowid;
+          const sellTrade=db.prepare("SELECT * FROM trades WHERE id=?").get(sellTradeId);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"trades",rowKey:{id:sellTradeId},
+            fields:{id:true,userId:true,tokenId:true,credits:true,pricePerCredit:true,totalAmount:true,estimatedValue:true,type:true,paymentStatus:true,txHash:true,chainId:true},
+            before:null,after:sellTrade,effectKind:"INSERT",dependencyGroup:"TRADE:"+txHash});
+          const buyTradeId=db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,estimatedValue,type,paymentStatus,txHash,chainId) VALUES (?,?,?,?,0,?,'BUY','NOT_SETTLED',?,?)")
+            .run(p.buyerId,op.tokenId,op.quantity,p.price,total,txHash,verified.chainId).lastInsertRowid;
+          const buyTrade=db.prepare("SELECT * FROM trades WHERE id=?").get(buyTradeId);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"trades",rowKey:{id:buyTradeId},
+            fields:{id:true,userId:true,tokenId:true,credits:true,pricePerCredit:true,totalAmount:true,estimatedValue:true,type:true,paymentStatus:true,txHash:true,chainId:true},
+            before:null,after:buyTrade,effectKind:"INSERT",dependencyGroup:"TRADE:"+txHash});
+          const beforeOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
+          updateOp(ev);
+          const afterOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"blockchain_operations",rowKey:{id:op.id},
+            fields:{status:true,txHash:true,chainId:true,blockNumber:true,logIndex:true,updatedAt:true},
+            before:beforeOp,after:afterOp,dependencyGroup:dependency});
+          operationJournal.setReceiptMetadata(db,op.id,{chainId:verified.chainId,contractAddress:verified.contractAddress,
+            txHash,blockNumber:verified.receipt.blockNumber,logIndex:ev.logIndex},"APPLIED");
         }else if(op.operationType==="RETIREMENT"){
           const ev=event(verified,"CreditsRetired",a=>a.holder.toLowerCase()===p.holderAddress.toLowerCase()&&a.tokenId===BigInt(p.onchainTokenId)&&a.amount===BigInt(op.quantity)&&a.retirementRef.toLowerCase()===p.onchainReference.toLowerCase()&&a.retiredBy.toLowerCase()===op.walletAddress.toLowerCase());
           if(!ev)throw new Error("Expected CreditsRetired event not found.");
