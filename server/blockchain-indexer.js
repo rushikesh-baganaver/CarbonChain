@@ -29,8 +29,9 @@ function adjust(db, userId, tokenId, delta) {
 
 function applyTransfer(db, ctx, item) {
   const key = [ctx.chainId,ctx.contractAddress.toLowerCase(),item.txHash.toLowerCase(),item.logIndex,item.itemIndex].join(":");
-  if (db.prepare("SELECT id FROM blockchain_indexer_events WHERE eventKey=?").get(key)) return "DUPLICATE";
-  const managed = db.prepare("SELECT id FROM blockchain_operations WHERE lower(txHash)=lower(?) AND status IN ('CONFIRMED','REORG_REVIEW_REQUIRED') LIMIT 1").get(item.txHash);
+  const existingEvent = db.prepare("SELECT id,status FROM blockchain_indexer_events WHERE eventKey=?").get(key);
+  if (existingEvent && existingEvent.status !== "REORG_REVERSED") return "DUPLICATE";
+  const managed = db.prepare("SELECT id FROM blockchain_operations WHERE lower(txHash)=lower(?) AND status IN ('CONFIRMED','REORG_REVIEW_REQUIRED','REORG_REVERSED') LIMIT 1").get(item.txHash);
   const token = db.prepare("SELECT tokenId FROM carbon_credits WHERE onchainTokenId=? AND chainId=? AND lower(contractAddress)=lower(?) LIMIT 1")
     .get(item.tokenId,ctx.chainId,ctx.contractAddress);
   let status = "REVIEW_REQUIRED", fromUserId = null, toUserId = null;
@@ -45,8 +46,13 @@ function applyTransfer(db, ctx, item) {
       fromUserId=from.userId; toUserId=to.userId; status="APPLIED";
     }
   }
-  db.prepare("INSERT INTO blockchain_indexer_events(eventKey,chainId,contractAddress,blockNumber,blockHash,txHash,logIndex,itemIndex,eventName,tokenId,fromAddress,toAddress,amount,status,fromUserId,toUserId) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-    .run(key,ctx.chainId,ctx.contractAddress,item.blockNumber,item.blockHash,item.txHash,item.logIndex,item.itemIndex,item.eventName,item.tokenId,item.fromAddress,item.toAddress,item.amount,status,fromUserId,toUserId);
+  if (existingEvent) {
+    db.prepare("UPDATE blockchain_indexer_events SET chainId=?,contractAddress=?,blockNumber=?,blockHash=?,txHash=?,logIndex=?,itemIndex=?,eventName=?,tokenId=?,fromAddress=?,toAddress=?,amount=?,status=?,fromUserId=?,toUserId=? WHERE id=?")
+      .run(ctx.chainId,ctx.contractAddress,item.blockNumber,item.blockHash,item.txHash,item.logIndex,item.itemIndex,item.eventName,item.tokenId,item.fromAddress,item.toAddress,item.amount,status,fromUserId,toUserId,existingEvent.id);
+  } else {
+    db.prepare("INSERT INTO blockchain_indexer_events(eventKey,chainId,contractAddress,blockNumber,blockHash,txHash,logIndex,itemIndex,eventName,tokenId,fromAddress,toAddress,amount,status,fromUserId,toUserId) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run(key,ctx.chainId,ctx.contractAddress,item.blockNumber,item.blockHash,item.txHash,item.logIndex,item.itemIndex,item.eventName,item.tokenId,item.fromAddress,item.toAddress,item.amount,status,fromUserId,toUserId);
+  }
   return status;
 }
 
