@@ -2,16 +2,16 @@
 
 ## Purpose
 
-This is a source-derived map of current operation lifecycles and journal capture. Journal rows record application-side operation metadata and selected project effects; they are not a general-purpose restore engine and do not make external chain state safe to reverse.
+This is a source-derived map of current operation lifecycles and journal capture. Journal rows now capture the full local write sets for project registration, verification, issuance, marketplace transfer and retirement, plus operation lifecycle metadata for governance operations. They are not a general-purpose restore engine and do not make external chain state safe to reverse.
 
 ## Shared lifecycle
 
 | Phase | Current behavior | Journal status |
 |---|---|---|
-| Intent | Inserts a `blockchain_operations` row and may also update business rows or create notifications. | Project registration and verification business fields are captured; operation metadata is captured for issuance cap, role update, platform control and approval. |
-| Submission | Validates sender, contract destination and prepared calldata, then sets operation `SUBMITTED`, transaction hash and chain ID. | Captured for project registration, verification, issuance cap, role update, platform control and approval. |
-| Successful confirmation | Verifies receipt, transaction sender/destination/hash and operation-specific event, then reconciles database effects in a SQLite transaction. | Captured only for project registration. |
-| Reverted receipt | Sets operation `FAILED`; some operation types also update project/request state. | Captured only for project registration. |
+| Intent | Inserts an operation and may update project/request rows or create a seller notification. | Business effects captured for registration, verification and retirement; operation insert captured for issuance, governance, transfer and retirement; seller notification captured for holder-signed transfer. |
+| Submission | Validates sender, contract destination and prepared calldata, then sets operation `SUBMITTED`, transaction hash and chain ID. | Captured for registration, verification, issuance cap, role update, platform control, approval, issuance, transfer and retirement. |
+| Successful confirmation | Verifies receipt, sender/destination/hash and exact operation event, then reconciles effects in a SQLite transaction. | Full local write sets captured for registration, verification, issuance, transfer and retirement. Governance operations capture operation confirmation metadata only. |
+| Reverted receipt | Sets operation `FAILED`; registration/verification may also update project lifecycle state. | Operation failure metadata captured for all journal-enabled types; project failure state captured for registration and verification. No transfer/retirement business ledger changes are applied on revert. |
 | Reorg | Stage 2 fail-closed quarantine/manual review applies to app-managed operation effects. | No general automatic restore/replay. |
 
 ## Operation-specific effect map
@@ -24,11 +24,11 @@ This is a source-derived map of current operation lifecycles and journal capture
 | `PLATFORM_CONTROL` | Insert operation with pause/unpause action. Master Admin-only intent route. | Confirm operation after matching `PlatformPauseChanged` event. | Operation marked failed. | `PLATFORM_CONTROL`; operation lifecycle journaled; pause state is global and later control operations may supersede earlier ones. |
 | `ISSUANCE_CAP` | Insert operation with project, token ID and exact cap. Master Admin-only intent route. | Confirm operation after matching `ProjectIssuanceCapSet` event. | Operation marked failed. | `PROJECT:<projectId>`; cap is an on-chain prerequisite for issuance and can be changed later by Master Admin. |
 | `ISSUANCE` | Insert operation with project, seller, token ID, amount and price. | Insert `carbon_credits`; insert `credit_price_history`; insert seller `portfolio` row; update project status/tokenized credits; confirm operation. | Operation marked failed. | `PROJECT:<projectId>`, `TOKEN:<tokenId>`, `PORTFOLIO:<sellerId>:<tokenId>`; multiple inserts and project transition must be reversed as one dependency-aware unit. |
-| `MARKET_TRANSFER` (holder-signed) | Insert operation; insert seller notification requesting signature. | Decrease seller portfolio; delete empty seller portfolio row; increase or insert buyer portfolio; decrement `carbon_credits.availableCredits`; insert SELL and BUY trade rows; confirm operation. | Operation marked failed. | `TOKEN:<tokenId>`, `PORTFOLIO:<sellerId>:<tokenId>`, `PORTFOLIO:<buyerId>:<tokenId>`, `TRADE:<txHash>`; a reorg must not overwrite subsequent transfers or balances. |
-| `MARKET_TRANSFER` (delegated) | Insert operation; no notification in this route. | Same transfer reconciliation as holder-signed transfer. | Operation marked failed. | Same transfer dependencies; additionally depends on seller approval and Master Admin-delegated market-operator role. |
+| `MARKET_TRANSFER` (holder-signed) | Insert operation and seller notification requesting signature; both inserts are journaled atomically. | Decrease seller portfolio and journal the update plus possible delete; increase or insert buyer portfolio; decrement `carbon_credits.availableCredits`; insert SELL and BUY trade rows; confirm operation and receipt coordinates. All local effects are journaled in the confirmation transaction. | Operation failure is journaled; no portfolio, inventory or trade effects are applied. | `TOKEN:<tokenId>`, seller/buyer portfolio row IDs, `TRADE:<txHash>`; a reorg must not overwrite subsequent transfers or balances. |
+| `MARKET_TRANSFER` (delegated) | Insert operation; intent is journaled atomically; no notification in this route. | Same fully journaled transfer reconciliation as holder-signed transfer. | Operation failure is journaled. | Same transfer dependencies; additionally depends on seller approval and Master Admin-delegated market-operator role. |
 | `APPROVAL` | Insert operation with holder, operator and approval boolean. | Confirm operation after matching `ApprovalForAll` event. | Operation marked failed. | `APPROVAL:<holder>:<operator>`; operation lifecycle journaled; holder controls approval, separate from Master Admin role delegation. |
-| `RETIREMENT` (holder-signed) | Insert operation; update retirement request human and on-chain references. | Decrease/delete holder portfolio; insert `retirements` row; increment project retired credits and possibly set project status Retired; mark retirement request Completed/CONFIRMED with tx metadata; confirm operation. | Operation marked failed. | `RETIREMENT_REQUEST:<requestId>`, `PROJECT:<projectId>`, `PORTFOLIO:<holderId>:<tokenId>`; must coordinate token burn, request, retirement record and project totals. |
-| `RETIREMENT` (delegated) | Same reference updates, via operator route; insert operation. | Same retirement reconciliation. | Operation marked failed. | Same retirement dependencies; additionally depends on holder approval and Master Admin-delegated retirement-operator role. |
+| `RETIREMENT` (holder-signed) | Insert operation and update retirement request human/on-chain references; both effects are journaled atomically. | Decrease holder portfolio and journal the update plus possible delete; insert `retirements` row; increment project retired credits and possibly set project status Retired; mark retirement request Completed/CONFIRMED; confirm operation and receipt coordinates. All local effects are journaled in the confirmation transaction. | Operation failure is journaled; retirement ledger, portfolio and project totals are not changed. | `RETIREMENT_REQUEST:<requestId>`, `PROJECT:<projectId>`, holder portfolio row ID; must coordinate token burn, request, retirement record and project totals. |
+| `RETIREMENT` (delegated) | Same journaled request-reference update and operation insert via operator route. | Same fully journaled retirement reconciliation. | Operation failure is journaled. | Same retirement dependencies; additionally depends on holder approval and Master Admin-delegated retirement-operator role. |
 
 ## Cross-cutting rules before implementation
 
@@ -41,12 +41,14 @@ This is a source-derived map of current operation lifecycles and journal capture
 7. Do not automatically reverse role changes, platform pause state, approvals, transfers, issuance or retirements until later-operation dependencies and chain canonicality are proven.
 8. Keep blockchain disabled; no deployment, merge or activation is authorized by this mapping.
 
-## Recommended implementation order
+## Remaining implementation order
 
-1. Add route-level tests for `ROLE_UPDATE`, `PLATFORM_CONTROL`, and `APPROVAL`, including rollback and event-mismatch cases.
-2. `ISSUANCE`: multiple inserts and project/token/portfolio dependencies.
-5. `MARKET_TRANSFER`: concurrent balance and listing changes; require compare-before-restore and later-transfer conflict tests first.
-6. `RETIREMENT`: portfolio, retirement ledger, request and project aggregate effects; implement only after transfer recovery primitives are proven.
+1. Run the additive migration against a separately copied version of the actual Windows SQLite database; never test against the original.
+2. Extend transfer and retirement route tests to cover delegated flows, reverted receipts, event mismatch and every journal-write rollback boundary.
+3. Build a journal validator and compare-before-restore planner. It must validate schema version, allowlisted identifiers, row keys, image hashes, expected after-images and dependency groups.
+4. Reverse affected operations in descending canonical execution order and replay canonical operations in ascending order only when all dependencies are safe.
+5. Quarantine the complete dependent operation set whenever later non-chain changes or incomplete/legacy journals prevent a safe restore.
+6. Keep Master Admin role and platform-control state governed by canonical chain replay and Master Admin authority; recovery must never synthesize or grant governance permissions.
 
 ## Verification boundary
 
