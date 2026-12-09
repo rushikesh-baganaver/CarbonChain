@@ -118,8 +118,9 @@ test("managed transaction matching is case-insensitive and remains quarantined",
   assert.equal(indexer.applyTransfer(db,ctx,item),"APP_MANAGED");
   db.prepare("UPDATE blockchain_operations SET status='REORG_REVIEW_REQUIRED' WHERE txHash=?").run(storedHash);
   const retry={...item,txHash:storedHash.toUpperCase().replace("0X","0x"),logIndex:9};
-  assert.equal(indexer.applyTransfer(db,ctx,retry),"APP_MANAGED");
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM blockchain_indexer_events WHERE status='APP_MANAGED'").get().n,2);
+  assert.equal(indexer.applyTransfer(db,ctx,retry),"REVIEW_REQUIRED");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM blockchain_indexer_events WHERE status='APP_MANAGED'").get().n,1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM blockchain_indexer_events WHERE status='REVIEW_REQUIRED'").get().n,1);
   assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE userId=1 AND tokenId='CC-1'").get().creditsOwned,20);
   db.close();
 });
