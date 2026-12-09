@@ -48,6 +48,11 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       .run(type,userId,wallet,JSON.stringify(payload),projectId,tokenId,quantity);
     return db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(r.lastInsertRowid);
   };
+  const journalOperationIntent = (operation, metadata = {}) => operationJournal.recordEffect(db, operation, {
+    phase: "INTENT", tableName: "blockchain_operations", rowKey: { id: operation.id },
+    fields: { status: true, txHash: true, chainId: true, updatedAt: true },
+    before: null, after: operation, effectKind: "INSERT", metadata
+  });
   const envelope = (op,data) => ({operationId:op.id,operationType:op.operationType,chainId:chain.config().chainId,from:op.walletAddress,to:chain.config().contractAddress,data,value:"0x0"});
   const positiveInteger = (v,label) => { const n=Number(v); if(!Number.isSafeInteger(n)||n<=0)throw new Error(label+" must be a positive whole number of credits."); return n; };
   const event = (receipt,name,predicate) => receipt.events.find(e=>e.name===name&&predicate(e.args));
@@ -292,8 +297,17 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       const ready=await chain.assertReady(),onchainId=token.onchainTokenId||token.projectId;
       if(await ready.contract.balanceOf(seller.address,BigInt(onchainId))<BigInt(quantity))throw new Error("Seller's on-chain balance is insufficient.");
       const data=chain.encodeTransfer(seller.address,buyer.address,onchainId,quantity);
-      const op=saveOp("MARKET_TRANSFER",req.user.id,seller.address,{sellerId,buyerId:req.user.id,sellerAddress:seller.address,buyerAddress:buyer.address,price:token.pricePerCredit,onchainTokenId:String(onchainId),data},token.projectId,tokenId,quantity);
-      db.prepare("INSERT INTO notifications (userId,projectId,tokenId,type,title,message) VALUES (?,?,?,?,?,?)").run(sellerId,token.projectId,tokenId,"BLOCKCHAIN_TRANSFER_REQUEST","On-chain transfer requested","Transfer operation #"+op.id+" requires your wallet signature. Payment is not processed by this prototype.");
+      const op=db.transaction(()=>{
+        const created=saveOp("MARKET_TRANSFER",req.user.id,seller.address,{sellerId,buyerId:req.user.id,sellerAddress:seller.address,buyerAddress:buyer.address,price:token.pricePerCredit,onchainTokenId:String(onchainId),data},token.projectId,tokenId,quantity);
+        journalOperationIntent(created,{chainId:ready.chainId,contractAddress:ready.cfg.contractAddress});
+        const notificationId=db.prepare("INSERT INTO notifications (userId,projectId,tokenId,type,title,message) VALUES (?,?,?,?,?,?)")
+          .run(sellerId,token.projectId,tokenId,"BLOCKCHAIN_TRANSFER_REQUEST","On-chain transfer requested","Transfer operation #"+created.id+" requires your wallet signature. Payment is not processed by this prototype.").lastInsertRowid;
+        const notification=db.prepare("SELECT * FROM notifications WHERE id=?").get(notificationId);
+        operationJournal.recordEffect(db,created,{phase:"INTENT",tableName:"notifications",rowKey:{id:notificationId},
+          fields:{id:true,userId:true,projectId:true,tokenId:true,type:true,title:true,message:true},
+          before:null,after:notification,effectKind:"INSERT",dependencyGroup:"TRANSFER:"+created.id});
+        return created;
+      })();
       res.status(201).json({transaction:envelope(op,data),message:"Seller must sign and submit this ERC-1155 transfer. INR payment is outside this prototype."});
     }catch(e){res.status(400).json({message:e.message});}
   });
@@ -324,7 +338,11 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       if(!(await ready.contract.isApprovedForAll(seller.address,operator.address)))throw new Error("The seller must approve this operator wallet with setApprovalForAll first.");
       const onchainId=token.onchainTokenId||token.projectId;
       const data=chain.encodeDelegatedTransfer(seller.address,buyer.address,onchainId,quantity);
-      const op=saveOp("MARKET_TRANSFER",req.user.id,operator.address,{sellerId:token.sellerId,buyerId:Number(req.body.buyerId),sellerAddress:seller.address,buyerAddress:buyer.address,price:token.pricePerCredit,onchainTokenId:String(onchainId),delegated:true,data},token.projectId,tokenId,quantity);
+      const op=db.transaction(()=>{
+        const created=saveOp("MARKET_TRANSFER",req.user.id,operator.address,{sellerId:token.sellerId,buyerId:Number(req.body.buyerId),sellerAddress:seller.address,buyerAddress:buyer.address,price:token.pricePerCredit,onchainTokenId:String(onchainId),delegated:true,data},token.projectId,tokenId,quantity);
+        journalOperationIntent(created,{chainId:ready.chainId,contractAddress:ready.cfg.contractAddress});
+        return created;
+      })();
       res.status(201).json({transaction:envelope(op,data),message:"Delegated transfer prepared. The seller's prior approval and Master Admin role delegation are both required. Payment remains off-chain."});
     }catch(e){res.status(400).json({message:e.message});}
   });
@@ -345,8 +363,16 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       const humanReference=request.retirementReference||("RET-CHAIN-"+request.id);
       const onchainId=token.onchainTokenId||token.projectId;
       const data=chain.encodeDelegatedRetirement(holder.address,onchainId,positiveInteger(request.credits,"Retirement quantity"),reference);
-      const op=saveOp("RETIREMENT",req.user.id,operator.address,{requestId:request.id,holderAddress:holder.address,onchainTokenId:String(onchainId),onchainReference:reference,humanReference,delegated:true,data},request.projectId,request.tokenId,request.credits);
-      db.prepare("UPDATE retirement_requests SET retirementReference=?,onchainReference=? WHERE id=?").run(humanReference,reference,request.id);
+      const op=db.transaction(()=>{
+        const created=saveOp("RETIREMENT",req.user.id,operator.address,{requestId:request.id,holderAddress:holder.address,onchainTokenId:String(onchainId),onchainReference:reference,humanReference,delegated:true,data},request.projectId,request.tokenId,request.credits);
+        journalOperationIntent(created,{chainId:ready.chainId,contractAddress:ready.cfg.contractAddress});
+        const before=db.prepare("SELECT * FROM retirement_requests WHERE id=?").get(request.id);
+        db.prepare("UPDATE retirement_requests SET retirementReference=?,onchainReference=? WHERE id=?").run(humanReference,reference,request.id);
+        const after=db.prepare("SELECT * FROM retirement_requests WHERE id=?").get(request.id);
+        operationJournal.recordEffect(db,created,{phase:"INTENT",tableName:"retirement_requests",rowKey:{id:request.id},
+          fields:{retirementReference:true,onchainReference:true},before,after,dependencyGroup:"RETIREMENT_REQUEST:"+request.id});
+        return created;
+      })();
       res.status(201).json({transaction:envelope(op,data),message:"Delegated burn prepared. The holder's approval and Master Admin's role delegation are required."});
     }catch(e){res.status(400).json({message:e.message});}
   });
@@ -365,8 +391,16 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       const reference=request.onchainReference||("0x"+crypto.randomBytes(32).toString("hex"));
       const humanReference=request.retirementReference||("RET-CHAIN-"+request.id);
       const data=chain.encodeRetirement(onchainId,quantity,reference);
-      const op=saveOp("RETIREMENT",req.user.id,holder.address,{requestId:request.id,holderAddress:holder.address,onchainTokenId:onchainId,onchainReference:reference,humanReference,data},request.projectId,request.tokenId,quantity);
-      db.prepare("UPDATE retirement_requests SET retirementReference=?,onchainReference=? WHERE id=?").run(humanReference,reference,request.id);
+      const op=db.transaction(()=>{
+        const created=saveOp("RETIREMENT",req.user.id,holder.address,{requestId:request.id,holderAddress:holder.address,onchainTokenId:onchainId,onchainReference:reference,humanReference,data},request.projectId,request.tokenId,quantity);
+        journalOperationIntent(created,{chainId:ready.chainId,contractAddress:ready.cfg.contractAddress});
+        const before=db.prepare("SELECT * FROM retirement_requests WHERE id=?").get(request.id);
+        db.prepare("UPDATE retirement_requests SET retirementReference=?,onchainReference=? WHERE id=?").run(humanReference,reference,request.id);
+        const after=db.prepare("SELECT * FROM retirement_requests WHERE id=?").get(request.id);
+        operationJournal.recordEffect(db,created,{phase:"INTENT",tableName:"retirement_requests",rowKey:{id:request.id},
+          fields:{retirementReference:true,onchainReference:true},before,after,dependencyGroup:"RETIREMENT_REQUEST:"+request.id});
+        return created;
+      })();
       res.json({transaction:envelope(op,data),retirementReference:humanReference,message:"Submit this burn transaction from the holder wallet. Portfolio balances change only after receipt verification."});
     }catch(e){res.status(400).json({message:e.message});}
   });
