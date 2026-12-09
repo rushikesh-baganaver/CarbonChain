@@ -7,11 +7,17 @@ const TABLE_COLUMNS = Object.freeze({
     "blockchainRegistrationBlockNumber", "blockchainRegistrationLogIndex", "blockchainTokenId",
     "blockchainChainId", "blockchainContractAddress", "status", "blockchainVerificationStatus",
     "blockchainVerificationHash", "blockchainVerificationTxHash", "blockchainVerificationBlockNumber",
-    "blockchainVerificationLogIndex"
+    "blockchainVerificationLogIndex", "tokenizedCredits"
   ]),
   blockchain_operations: new Set([
     "id", "status", "txHash", "chainId", "blockNumber", "logIndex", "errorMessage", "updatedAt"
-  ])
+  ]),
+  carbon_credits: new Set([
+    "id", "projectId", "tokenId", "totalCredits", "availableCredits", "pricePerCredit", "status",
+    "onchainTokenId", "chainId", "contractAddress", "issuanceTxHash"
+  ]),
+  credit_price_history: new Set(["id", "tokenId", "oldPrice", "newPrice", "changedBy", "reason"]),
+  portfolio: new Set(["id", "userId", "tokenId", "creditsOwned", "totalSpent"])
 });
 const PHASES = new Set(["INTENT", "SUBMISSION", "CONFIRMATION", "FAILURE"]);
 
