@@ -272,7 +272,11 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       const approvedCap=await ready.contract.issuanceCap(BigInt(onchainTokenId));
       if(approvedCap!==BigInt(credits))throw new Error("The Master Admin must set the exact on-chain issuance cap to "+credits+" before a delegated issuer can mint this project.");
       const tokenId="CC-"+id+"-"+Date.now(),data=chain.encodeIssuance(seller.address,onchainTokenId,credits);
-      const op=saveOp("ISSUANCE",req.user.id,issuer.address,{projectId:id,sellerId,recipient:seller.address,tokenId,onchainTokenId,credits,price,data},id,tokenId,credits);
+      const op=db.transaction(()=>{
+        const created=saveOp("ISSUANCE",req.user.id,issuer.address,{projectId:id,sellerId,recipient:seller.address,tokenId,onchainTokenId,credits,price,data},id,tokenId,credits);
+        operationJournal.recordEffect(db,created,{phase:"INTENT",tableName:"blockchain_operations",rowKey:{id:created.id},fields:{status:true,txHash:true,chainId:true,updatedAt:true},before:null,after:created,effectKind:"INSERT",metadata:{chainId:ready.chainId,contractAddress:ready.cfg.contractAddress}});
+        return created;
+      })();
       res.status(201).json({message:"Submit this transaction from the delegated issuer wallet. The database balance is created only after receipt verification.",tokenId,transaction:envelope(op,data)});
     }catch(e){res.status(400).json({message:e.message});}
   });
@@ -395,7 +399,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       const ready=await chain.assertReady(),tx=await ready.provider.getTransaction(txHash);
       if(!tx||tx.from.toLowerCase()!==op.walletAddress.toLowerCase()||tx.to?.toLowerCase()!==ready.cfg.contractAddress.toLowerCase())throw new Error("Submitted transaction sender or contract does not match this operation.");
       if(p.data&&tx.data.toLowerCase()!==p.data.toLowerCase())throw new Error("Submitted transaction calldata does not match the prepared operation.");
-      if(["PROJECT_REGISTRATION","PROJECT_VERIFICATION","ISSUANCE_CAP","ROLE_UPDATE","PLATFORM_CONTROL","APPROVAL"].includes(op.operationType)){
+      if(["PROJECT_REGISTRATION","PROJECT_VERIFICATION","ISSUANCE_CAP","ROLE_UPDATE","PLATFORM_CONTROL","APPROVAL","ISSUANCE"].includes(op.operationType)){
         db.transaction(()=>{
           const before=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
           const changed=db.prepare("UPDATE blockchain_operations SET status='SUBMITTED',txHash=?,chainId=?,updatedAt=CURRENT_TIMESTAMP WHERE id=? AND status='PENDING'").run(txHash,ready.chainId,op.id);
@@ -434,7 +438,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       if(p.data&&tx.data.toLowerCase()!==p.data.toLowerCase())throw new Error("Transaction calldata does not match the prepared operation.");
       if(!verified.receipt||String(verified.receipt.hash||verified.receipt.transactionHash||"").toLowerCase()!==txHash.toLowerCase())throw new Error("Transaction receipt does not match the submitted transaction hash.");
       if(!verified.success){
-        if(["PROJECT_REGISTRATION","PROJECT_VERIFICATION","ISSUANCE_CAP","ROLE_UPDATE","PLATFORM_CONTROL","APPROVAL"].includes(op.operationType)){
+        if(["PROJECT_REGISTRATION","PROJECT_VERIFICATION","ISSUANCE_CAP","ROLE_UPDATE","PLATFORM_CONTROL","APPROVAL","ISSUANCE"].includes(op.operationType)){
           db.transaction(()=>{
             const beforeOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
             db.prepare("UPDATE blockchain_operations SET status='FAILED',txHash=?,chainId=?,blockNumber=?,errorMessage='Transaction reverted on-chain',updatedAt=CURRENT_TIMESTAMP WHERE id=?")
@@ -569,10 +573,23 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
           const ev=event(verified,"CreditsIssued",a=>a.recipient.toLowerCase()===p.recipient.toLowerCase()&&a.tokenId===BigInt(p.onchainTokenId)&&a.amount===BigInt(p.credits)&&a.issuedBy.toLowerCase()===op.walletAddress.toLowerCase());
           if(!ev)throw new Error("Expected CreditsIssued event not found.");
           if(db.prepare("SELECT id FROM carbon_credits WHERE tokenId=? OR onchainTokenId=?").get(p.tokenId,p.onchainTokenId))throw new Error("This project already has a credit batch.");
-          db.prepare("INSERT INTO carbon_credits (projectId,tokenId,totalCredits,availableCredits,pricePerCredit,status,onchainTokenId,chainId,contractAddress,issuanceTxHash) VALUES (?,?,?,?,?,'Available',?,?,?,?)").run(p.projectId,p.tokenId,p.credits,p.credits,p.price,p.onchainTokenId,verified.chainId,verified.contractAddress,txHash);
-          db.prepare("INSERT INTO credit_price_history (tokenId,oldPrice,newPrice,changedBy,reason) VALUES (?,?,?,?,?)").run(p.tokenId,0,p.price,op.requestedBy,"Initial price after confirmed on-chain issuance");
-          db.prepare("INSERT INTO portfolio (userId,tokenId,creditsOwned,totalSpent) VALUES (?,?,?,0)").run(p.sellerId,p.tokenId,p.credits);
-          db.prepare("UPDATE projects SET status='Tokenized',tokenizedCredits=? WHERE id=?").run(p.credits,p.projectId);updateOp(ev);
+          const creditInsert=db.prepare("INSERT INTO carbon_credits (projectId,tokenId,totalCredits,availableCredits,pricePerCredit,status,onchainTokenId,chainId,contractAddress,issuanceTxHash) VALUES (?,?,?,?,?,'Available',?,?,?,?)").run(p.projectId,p.tokenId,p.credits,p.credits,p.price,p.onchainTokenId,verified.chainId,verified.contractAddress,txHash);
+          const creditRow=db.prepare("SELECT * FROM carbon_credits WHERE id=?").get(creditInsert.lastInsertRowid);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"carbon_credits",rowKey:{id:creditRow.id},fields:{projectId:true,tokenId:true,totalCredits:true,availableCredits:true,pricePerCredit:true,status:true,onchainTokenId:true,chainId:true,contractAddress:true,issuanceTxHash:true},before:null,after:creditRow,effectKind:"INSERT",dependencyGroup:"ISSUANCE:"+op.id});
+          const priceInsert=db.prepare("INSERT INTO credit_price_history (tokenId,oldPrice,newPrice,changedBy,reason) VALUES (?,?,?,?,?)").run(p.tokenId,0,p.price,op.requestedBy,"Initial price after confirmed on-chain issuance");
+          const priceRow=db.prepare("SELECT * FROM credit_price_history WHERE id=?").get(priceInsert.lastInsertRowid);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"credit_price_history",rowKey:{id:priceRow.id},fields:{tokenId:true,oldPrice:true,newPrice:true,changedBy:true,reason:true},before:null,after:priceRow,effectKind:"INSERT",dependencyGroup:"ISSUANCE:"+op.id});
+          const portfolioInsert=db.prepare("INSERT INTO portfolio (userId,tokenId,creditsOwned,totalSpent) VALUES (?,?,?,0)").run(p.sellerId,p.tokenId,p.credits);
+          const portfolioRow=db.prepare("SELECT * FROM portfolio WHERE id=?").get(portfolioInsert.lastInsertRowid);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:portfolioRow.id},fields:{userId:true,tokenId:true,creditsOwned:true,totalSpent:true},before:null,after:portfolioRow,effectKind:"INSERT",dependencyGroup:"ISSUANCE:"+op.id});
+          const beforeProject=db.prepare("SELECT * FROM projects WHERE id=?").get(p.projectId);
+          db.prepare("UPDATE projects SET status='Tokenized',tokenizedCredits=? WHERE id=?").run(p.credits,p.projectId);
+          const afterProject=db.prepare("SELECT * FROM projects WHERE id=?").get(p.projectId);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"projects",rowKey:{id:p.projectId},fields:{status:true,tokenizedCredits:true},before:beforeProject,after:afterProject,dependencyGroup:"ISSUANCE:"+op.id});
+          const beforeOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);updateOp(ev);
+          const afterOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"blockchain_operations",rowKey:{id:op.id},fields:{status:true,txHash:true,chainId:true,blockNumber:true,logIndex:true,updatedAt:true},before:beforeOp,after:afterOp});
+          operationJournal.setReceiptMetadata(db,op.id,{chainId:verified.chainId,contractAddress:verified.contractAddress,txHash,blockNumber:verified.receipt.blockNumber,logIndex:ev.logIndex},"APPLIED");
         }else if(op.operationType==="MARKET_TRANSFER"){
           const ev=event(verified,"TransferSingle",a=>a.from.toLowerCase()===p.sellerAddress.toLowerCase()&&a.to.toLowerCase()===p.buyerAddress.toLowerCase()&&a.id===BigInt(p.onchainTokenId)&&a.value===BigInt(op.quantity));
           if(!ev)throw new Error("Expected ERC-1155 TransferSingle event not found.");
