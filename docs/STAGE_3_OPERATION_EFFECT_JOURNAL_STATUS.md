@@ -60,7 +60,7 @@ This branch implements lifecycle journal capture for project registration, proje
   - Validates operation IDs, chain identity, common-ancestor boundary, operation/header receipt-coordinate agreement, supported journal schema, contiguous effect sequences, allowlisted tables/columns, before/after image shape and SHA-256 hashes.
   - Simulates effects in reverse canonical order and compares current database rows with each recorded after-image before proposing restoration.
   - Detects later confirmed operations sharing dependency groups and rejects unsafe plans.
-  - Preserves operation, notification, trade and retirement audit rows in the plan rather than proposing blind deletion.
+  - Preserves operation, notification, price-history, trade and retirement audit rows in the plan rather than proposing blind deletion.
   - The planner is explicitly `PLAN_ONLY`; it performs no database writes and is not connected to automatic recovery.
 - Hardened indexer reorganisation quarantine to include all confirmed CarbonChain operations on the affected chain above the common ancestor, including operations without ERC-1155 transfer logs and legacy operations without journal headers. The indexer preserves its cursor and block/event history when any managed operation requires review.
 - Added recovery-planner tests for clean reverse ordering, dependent-operation conflicts, later-operation conflicts, tampered journal hashes, missing journals and common-ancestor boundaries.
