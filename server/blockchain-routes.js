@@ -433,7 +433,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       const ready=await chain.assertReady(),tx=await ready.provider.getTransaction(txHash);
       if(!tx||tx.from.toLowerCase()!==op.walletAddress.toLowerCase()||tx.to?.toLowerCase()!==ready.cfg.contractAddress.toLowerCase())throw new Error("Submitted transaction sender or contract does not match this operation.");
       if(p.data&&tx.data.toLowerCase()!==p.data.toLowerCase())throw new Error("Submitted transaction calldata does not match the prepared operation.");
-      if(["PROJECT_REGISTRATION","PROJECT_VERIFICATION","ISSUANCE_CAP","ROLE_UPDATE","PLATFORM_CONTROL","APPROVAL","ISSUANCE"].includes(op.operationType)){
+      if(["PROJECT_REGISTRATION","PROJECT_VERIFICATION","ISSUANCE_CAP","ROLE_UPDATE","PLATFORM_CONTROL","APPROVAL","ISSUANCE","MARKET_TRANSFER","RETIREMENT"].includes(op.operationType)){
         db.transaction(()=>{
           const before=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
           const changed=db.prepare("UPDATE blockchain_operations SET status='SUBMITTED',txHash=?,chainId=?,updatedAt=CURRENT_TIMESTAMP WHERE id=? AND status='PENDING'").run(txHash,ready.chainId,op.id);
@@ -472,7 +472,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       if(p.data&&tx.data.toLowerCase()!==p.data.toLowerCase())throw new Error("Transaction calldata does not match the prepared operation.");
       if(!verified.receipt||String(verified.receipt.hash||verified.receipt.transactionHash||"").toLowerCase()!==txHash.toLowerCase())throw new Error("Transaction receipt does not match the submitted transaction hash.");
       if(!verified.success){
-        if(["PROJECT_REGISTRATION","PROJECT_VERIFICATION","ISSUANCE_CAP","ROLE_UPDATE","PLATFORM_CONTROL","APPROVAL","ISSUANCE"].includes(op.operationType)){
+        if(["PROJECT_REGISTRATION","PROJECT_VERIFICATION","ISSUANCE_CAP","ROLE_UPDATE","PLATFORM_CONTROL","APPROVAL","ISSUANCE","MARKET_TRANSFER","RETIREMENT"].includes(op.operationType)){
           db.transaction(()=>{
             const beforeOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
             db.prepare("UPDATE blockchain_operations SET status='FAILED',txHash=?,chainId=?,blockNumber=?,errorMessage='Transaction reverted on-chain',updatedAt=CURRENT_TIMESTAMP WHERE id=?")
