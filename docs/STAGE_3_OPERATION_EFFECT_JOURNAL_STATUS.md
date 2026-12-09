@@ -71,10 +71,10 @@ This branch implements lifecycle journal capture for project registration, proje
 
 ## Deliberate limits
 
-- No automatic rollback or replay is enabled.
+- Recovery is not exposed through an application/admin endpoint and is not run automatically by the indexer. The executor is a controlled library capability requiring explicit operation IDs, ancestor, chain/contract identity and finalized orphan proofs.\n- Transfer-event replay resumes through the existing indexer after a proven recovery. Non-transfer app-managed operations that reappear after recovery are not automatically replayed; they are retained for manual review.
 - `ISSUANCE_CAP`, `ROLE_UPDATE`, `PLATFORM_CONTROL`, and `APPROVAL` currently journal operation lifecycle metadata only. Their external chain state is not represented as mutable local business rows.
 - Marketplace transfer and retirement capture now covers the local confirmation write sets, but safe restoration across later dependent operations has not been implemented.
-- The recovery planner is read-only. There is no transactional restore executor, canonical replay engine or automated indexer integration.
+- The recovery planner remains read-only. The separate executor now performs transactional restoration only after canonical orphan proof. There is not yet a complete event/reconciliation replay engine for every non-transfer operation type.
 - The planner preserves operation/trade/retirement audit rows; a future executor must add explicit reorg-review state for those rows instead of deleting evidence.
 - The journal helper remains a capture primitive, not a general-purpose safe restore engine.
 - The uploaded alternate marketplace and retirement contracts have not been imported or deployed.
@@ -105,3 +105,13 @@ GitHub Actions run #447 (`48372417976`) for commit `fbbe98462654b7fdc96d82a0dce6
 - `blockchain-contract-tests`: blockchain dependency installation, Solidity compilation, and contract governance/lifecycle tests.
 
 This confirms the configured CI checks passed for the recorded commit. It does not establish that the user's existing Windows SQLite database has been migrated or that the system is production-ready. The migration test uses an isolated in-memory legacy-schema fixture; a separately copied real database still needs a local migration check. Do not treat this work as permission to enable blockchain, deploy, or change governance.
+
+
+## Latest Stage 3 additions (December 2026)
+
+- Receipt verification and finalized orphan-proof scanning are implemented as separate modules.
+- Transactional restoration is implemented in `blockchain-operation-recovery-executor.js`; it requires a verified proof callback for each operation and re-runs the planner within the write transaction.
+- The executor retains operation, trade, retirement, notification and price-history audit evidence; restores only journaled app rows; and updates recovery incident and indexer checkpoint state atomically.
+- The indexer can replay a reversed transfer-event key. If an app-managed transaction reappears after recovery, it is quarantined again rather than double-applying portfolio balances.
+- The executor is not yet exposed through an administrative endpoint. Do not run it against the live user database until a separate copied-database integration test and Master Admin-only approval workflow are complete.
+- Latest CI runs are being checked after these additions; do not treat an earlier green run as verification of the latest code.
