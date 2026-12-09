@@ -84,9 +84,9 @@ test("registration-intent route writes operation, project intent and journal ato
 
 test("registration-intent route rolls back operation and project update if journal capture fails", async (t) => {
   const db=fixture();
+  const running=await start(db,fakeChain());
   db.exec(`CREATE TRIGGER reject_journal_effect BEFORE INSERT ON blockchain_operation_effect_rows
     BEGIN SELECT RAISE(ABORT,'injected journal write failure'); END;`);
-  const running=await start(db,fakeChain());
   t.after(async()=>{await new Promise(resolve=>running.server.close(resolve));db.close();});
   const response=await post(running.base,"/api/blockchain/projects/7/registration-intents");
   assert.equal(response.status,400);
@@ -116,7 +116,8 @@ function receiptChain({success=true, eventPresent=true, receiptHash=null, sender
   });
   base.verifyTransactionReceipt=async()=>({
     success,chainId:31337,contractAddress:CONTRACT,
-    receipt:{hash:receiptHash||txHash,blockNumber:91,events:event?[event]:[]}
+    receipt:{hash:receiptHash||txHash,blockNumber:91,logs:[]},
+    events:event?[event]:[]
   });
   return {chain:base,txHash};
 }
