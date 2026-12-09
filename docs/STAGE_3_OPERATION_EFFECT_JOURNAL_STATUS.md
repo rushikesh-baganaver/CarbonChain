@@ -118,3 +118,13 @@ This confirms the configured CI checks passed for the recorded commit. It does n
 - Added indexer detection for canonical re-inclusion of every previously reversed operation, including non-transfer operations. Such operations are re-quarantined with the original common ancestor retained; no local business projection is automatically replayed.
 - The recovery executor preserves the original blockchain operation row's transaction hash, chain ID, block number and log index as durable audit coordinates while reversing only journaled business projections. This is required for later re-inclusion detection.
 - This workflow is an API capability, not a completed dashboard. Do not run it against the user's live database; a separate copied-database migration/recovery test and a full forked-chain E2E test remain required.
+
+
+### Latest verification
+
+GitHub Actions run #487 (run ID `48375830476`) for commit `f6e5d5ab92bbe215fcb2ed718adfcfe507640877` completed successfully. All three jobs passed:
+- `application-checks`: backend syntax and full backend tests, frontend dependency installation and production build.
+- `python-oracle-tests`: Oracle unit tests.
+- `blockchain-contract-tests`: Solidity compilation and governance/lifecycle contract tests.
+
+The passing application checks include the Master Admin recovery approval safeguards, transaction-coordinate preservation, canonical re-inclusion quarantine, and the recovery/re-inclusion integration test. This still does not replace a copied real-database migration test or a forked-chain end-to-end test.
