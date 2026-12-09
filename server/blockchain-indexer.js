@@ -49,28 +49,73 @@ function applyTransfer(db, ctx, item) {
 }
 
 function rollback(db, chainId, address, ancestor) {
-  // App-managed confirmations update several application tables in the
-  // confirmation route. The indexer intentionally does not apply those events,
-  // so it cannot safely reverse them using portfolio deltas alone.
-  // Until a complete before/after effect journal exists, fail closed and keep
-  // the old cursor and event history intact for manual reconciliation.
-  const managed = db.prepare(
+  // Reorg detection must cover every confirmed CarbonChain operation, not only
+  // operations that emitted ERC-1155 transfer logs. Registration, verification,
+  // governance and control operations can also be removed by a reorganisation.
+  const managedEvents = db.prepare(
     "SELECT id,txHash,blockNumber FROM blockchain_indexer_events WHERE chainId=? AND lower(contractAddress)=lower(?) AND blockNumber>? AND status IN ('APP_MANAGED','REORG_REVIEW_REQUIRED') ORDER BY blockNumber DESC,logIndex DESC,itemIndex DESC"
   ).all(chainId,address,ancestor);
-  if (managed.length) {
+
+  // Journal coordinates bind an operation to its exact contract. Legacy
+  // operations without a journal are conservatively included by chain and
+  // receipt block so they cannot remain falsely CONFIRMED after a reorg.
+  const managedOperations = db.prepare(`
+    SELECT DISTINCT o.id,o.operationType,o.txHash,
+      COALESCE(j.blockNumber,o.blockNumber) AS blockNumber
+    FROM blockchain_operations o
+    LEFT JOIN blockchain_operation_journals j ON j.operationId=o.id
+    WHERE o.status IN ('CONFIRMED','REORG_REVIEW_REQUIRED')
+      AND (
+        (j.id IS NOT NULL AND j.chainId=? AND lower(j.contractAddress)=lower(?) AND j.blockNumber>?)
+        OR
+        (j.id IS NULL AND (o.chainId=? OR o.chainId IS NULL) AND o.blockNumber>?)
+      )
+    ORDER BY blockNumber DESC,o.id DESC
+  `).all(chainId,address,ancestor,chainId,ancestor);
+
+  if (managedEvents.length || managedOperations.length) {
     const quarantine = db.transaction(() => {
-      db.prepare("CREATE TABLE IF NOT EXISTS blockchain_reorg_incidents (id INTEGER PRIMARY KEY AUTOINCREMENT,chainId INTEGER NOT NULL,contractAddress TEXT NOT NULL,ancestorBlock INTEGER NOT NULL,txHash TEXT NOT NULL,blockNumber INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'REVIEW_REQUIRED',createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(chainId,contractAddress,txHash,blockNumber))").run();
-      const insert = db.prepare("INSERT OR IGNORE INTO blockchain_reorg_incidents(chainId,contractAddress,ancestorBlock,txHash,blockNumber) VALUES(?,?,?,?,?)");
+      db.prepare(`CREATE TABLE IF NOT EXISTS blockchain_reorg_incidents (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        operationId INTEGER,
+        operationType TEXT,
+        chainId INTEGER NOT NULL,
+        contractAddress TEXT NOT NULL,
+        ancestorBlock INTEGER NOT NULL,
+        txHash TEXT NOT NULL,
+        blockNumber INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'REVIEW_REQUIRED',
+        createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(chainId,contractAddress,txHash,blockNumber)
+      )`).run();
+      const incidentColumns = new Set(db.prepare("PRAGMA table_info(blockchain_reorg_incidents)").all().map(column => column.name));
+      if (!incidentColumns.has("operationId")) db.exec("ALTER TABLE blockchain_reorg_incidents ADD COLUMN operationId INTEGER");
+      if (!incidentColumns.has("operationType")) db.exec("ALTER TABLE blockchain_reorg_incidents ADD COLUMN operationType TEXT");
+
+      const insert = db.prepare(`
+        INSERT OR IGNORE INTO blockchain_reorg_incidents
+          (operationId,operationType,chainId,contractAddress,ancestorBlock,txHash,blockNumber)
+        VALUES(?,?,?,?,?,?,?)
+      `);
       const markEvent = db.prepare("UPDATE blockchain_indexer_events SET status='REORG_REVIEW_REQUIRED' WHERE id=?");
-      const markOperation = db.prepare("UPDATE blockchain_operations SET status='REORG_REVIEW_REQUIRED',errorMessage='Canonical-chain reorganization detected; application effects require manual reconciliation.' WHERE lower(txHash)=lower(?) AND status IN ('CONFIRMED','REORG_REVIEW_REQUIRED')");
-      for (const row of managed) {
-        insert.run(chainId,address,ancestor,row.txHash,row.blockNumber);
+      const markOperationById = db.prepare(
+        "UPDATE blockchain_operations SET status='REORG_REVIEW_REQUIRED',errorMessage='Canonical-chain reorganization detected; application effects require manual reconciliation.' WHERE id=? AND status IN ('CONFIRMED','REORG_REVIEW_REQUIRED')"
+      );
+      const findOperation = db.prepare("SELECT id,operationType FROM blockchain_operations WHERE lower(txHash)=lower(?) LIMIT 1");
+
+      for (const operation of managedOperations) {
+        insert.run(operation.id,operation.operationType,chainId,address,ancestor,operation.txHash,operation.blockNumber);
+        markOperationById.run(operation.id);
+      }
+      for (const row of managedEvents) {
+        const operation = findOperation.get(row.txHash);
+        insert.run(operation?.id ?? null,operation?.operationType ?? null,chainId,address,ancestor,row.txHash,row.blockNumber);
         markEvent.run(row.id);
-        markOperation.run(row.txHash);
+        if (operation) markOperationById.run(operation.id);
       }
     });
     quarantine();
-    throw new Error("Reorganization includes app-managed CarbonChain operations. Their multi-table database effects were quarantined for manual reconciliation; indexer cursor and block history were preserved.");
+    throw new Error("Reorganization includes app-managed or confirmed CarbonChain operations. Their application effects were quarantined for manual reconciliation; indexer cursor and block history were preserved.");
   }
 
   const rows=db.prepare("SELECT * FROM blockchain_indexer_events WHERE chainId=? AND lower(contractAddress)=lower(?) AND blockNumber>? AND status='APPLIED' ORDER BY blockNumber DESC,logIndex DESC,itemIndex DESC").all(chainId,address,ancestor);
