@@ -87,14 +87,12 @@ function validateEffect(effect) {
 }
 
 function readCurrentRow(db, tableName, rowKey) {
-  const allowed = TABLE_COLUMNS[tableName];
   const columns = db.prepare("PRAGMA table_info(\"" + tableName + "\")").all();
   const actual = new Set(columns.map(column => column.name));
   const keyFields = Object.keys(rowKey);
   if (keyFields.some(field => !actual.has(field))) {
     throw new Error("Recovery plan rejected a row key whose column is missing from the current database.");
   }
-  const missingAllowlistedFields = [...TABLE_COLUMNS[tableName]].filter(field => !actual.has(field));
   // A table may legitimately have optional CarbonChain columns on older schemas.
   // Only the columns used by this effect must exist.
   const where = keyFields.map(field => "\"" + field + "\"=?").join(" AND ");
@@ -151,7 +149,8 @@ function buildReorgRecoveryPlan(db, options = {}) {
         String(header.contractAddress || "").toLowerCase() !== contractAddress.toLowerCase()) {
       throw new Error("Recovery plan rejected a journal from another chain or contract.");
     }
-    if (!header.txHash || !Number.isSafeInteger(Number(header.blockNumber)) ||
+    if (!header.txHash || header.blockNumber === null || header.logIndex === null ||
+        !Number.isSafeInteger(Number(header.blockNumber)) ||
         !Number.isSafeInteger(Number(header.logIndex))) {
       throw new Error("Recovery plan rejected a journal without complete receipt coordinates.");
     }
@@ -228,12 +227,27 @@ function buildReorgRecoveryPlan(db, options = {}) {
       }
 
       let restored;
-      if (effect.effectKind === "INSERT") restored = null;
-      else if (effect.effectKind === "DELETE") restored = before;
-      else restored = { ...current, ...before };
+      let action;
+      if (effect.effectKind === "INSERT" &&
+          ["blockchain_operations", "notifications", "trades", "retirements"].includes(effect.tableName)) {
+        // These rows are audit evidence or user-visible history. Preserve them;
+        // a future executor must mark affected trade/retirement evidence for review.
+        restored = current;
+        action = "PRESERVE_AUDIT_ROW";
+      } else if (effect.effectKind === "INSERT") {
+        restored = null;
+        action = "DELETE_INSERTED_ROW";
+      } else if (effect.effectKind === "DELETE") {
+        restored = before;
+        action = "RESTORE_DELETED_ROW";
+      } else {
+        restored = { ...current, ...before };
+        action = "RESTORE_BEFORE_IMAGE";
+      }
       simulatedRows.set(identity, restored);
 
       steps.push({
+        action,
         operationId: Number(header.operationId),
         operationType: header.operationType,
         txHash: header.txHash,
