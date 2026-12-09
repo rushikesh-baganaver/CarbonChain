@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "delete-nikhil-account": "node delete-nikhil-account.js"
+    "delete-nikhil-account": "node delete-nikhil-account.js",
+    "test": "node --test"
   },
   "keywords": [],
   "author": "",
@@ -19,6 +20,6 @@
     "express": "^5.2.1"
   },
   "engines": {
-    "node": ">=18.17.0"
+    "node": ">=22"
   }
 }

@@ -5,7 +5,7 @@ CarbonChain is a student project exploring how environmental projects and carbon
 
 The prototype currently uses a React frontend, an Express backend, and an SQLite database. It supports account registration and login, user-owned project registration and editing, preliminary Python evidence screening, reviewer-gated approval and issuance, a simulated carbon-credit marketplace, buyer portfolios, purchases, administrator-reviewed retirement requests, and retirement records.
 
-> **Important project status:** This is a local development prototype. Email/password accounts and server-side sessions are implemented, with passwords hashed using Node.js scrypt and session tokens stored hashed in SQLite. The frontend currently stores the bearer token in browser local storage, so this is not production-grade authentication. Credit issuance and trading are simulated in SQLite. The Python service performs preliminary completeness checks only and does not verify real environmental impact. Solidity smart contracts, blockchain transactions, email verification, password reset, and MetaMask integration are not implemented. This is not a certified carbon registry or production carbon-credit marketplace.
+> **Important project status:** This is a local development prototype. Email/password accounts and server-side sessions are implemented, with passwords hashed using Node.js scrypt and session tokens stored hashed in SQLite. The frontend currently stores the bearer token in browser local storage, so this is not production-grade authentication. Credit issuance and trading are simulated in SQLite. The Python service performs preliminary completeness checks only and does not verify real environmental impact. An initial Solidity ERC-1155 contract and Hardhat test scaffold now exist on the `feature/blockchain-foundation` branch. They have not yet been merged, deployed, or connected to the application. MetaMask integration, live blockchain transactions, email verification, and password reset are not implemented. This is not a certified carbon registry or production carbon-credit marketplace.
 
 ---
 
@@ -83,7 +83,7 @@ Carbon quantities are displayed in **tonnes of carbon dioxide equivalent (tCO₂
 | Database | SQLite, better-sqlite3 | Implemented |
 | Version control | Git, GitHub | Used |
 | Evidence-screening service | Python, FastAPI | Integrated preliminary completeness screening |
-| Smart contracts | Solidity | Planned |
+| Smart contracts | Solidity, OpenZeppelin ERC-1155, Hardhat | Initial contract and tests on feature branch; not yet integrated |
 | Blockchain development | Hardhat | Planned |
 | Wallet connection | MetaMask | Planned |
 | Blockchain network | Ethereum-compatible test network | Planned |

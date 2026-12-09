@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import "./App.css";
+import WalletConnection from "./components/WalletConnection.jsx";
 
 const API_URL = "http://localhost:5000/api";
 
@@ -54,6 +55,15 @@ function App() {
   const [legacyDemoAccount, setLegacyDemoAccount] = useState(null);
   const [legacyDemoReferences, setLegacyDemoReferences] = useState(null);
   const [legacyDemoLoading, setLegacyDemoLoading] = useState(false);
+  const [blockchainGovernance, setBlockchainGovernance] = useState({ rootUserId: null, permissions: [], delegations: [] });
+  const [governanceLoading, setGovernanceLoading] = useState(false);
+  const [blockchainAudit, setBlockchainAudit] = useState([]);
+  const [blockchainTransactions, setBlockchainTransactions] = useState([]);
+  const [blockchainStatus, setBlockchainStatus] = useState(null);
+  const [walletGovernanceAudit, setWalletGovernanceAudit] = useState([]);
+  const [masterAdminWallet, setMasterAdminWallet] = useState(null);
+  const [reconciliationSummary, setReconciliationSummary] = useState(null);
+  const [reconciliationLoading, setReconciliationLoading] = useState(false);
 
   const [showForm, setShowForm] = useState(false);
   const [showMarketplace, setShowMarketplace] = useState(true);
@@ -267,6 +277,98 @@ function App() {
     }
   };
 
+  const fetchBlockchainGovernance = async () => {
+    try {
+      setGovernanceLoading(true);
+      const response = await apiFetch(API_URL + "/master-admin/blockchain/governance");
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Unable to load blockchain governance.");
+      setBlockchainGovernance({
+        rootUserId: data.rootUserId ?? null,
+        permissions: Array.isArray(data.permissions) ? data.permissions : [],
+        delegations: Array.isArray(data.delegations) ? data.delegations : []
+      });
+      const [auditResponse, txResponse, statusResponse, walletAuditResponse, walletResponse] = await Promise.all([
+        apiFetch(API_URL + "/master-admin/blockchain/audit?limit=100"),
+        apiFetch(API_URL + "/blockchain/transactions?limit=100"),
+        apiFetch(API_URL + "/blockchain/status"),
+        apiFetch(API_URL + "/master-admin/blockchain/wallet-audit?limit=100"),
+        apiFetch(API_URL + "/wallet")
+      ]);
+      const [auditData, txData, statusData, walletAuditData, walletData] = await Promise.all([
+        auditResponse.json().catch(() => ({})),
+        txResponse.json().catch(() => ({})),
+        statusResponse.json().catch(() => ({})),
+        walletAuditResponse.json().catch(() => ({})),
+        walletResponse.json().catch(() => ({}))
+      ]);
+      if (auditResponse.ok) setBlockchainAudit(Array.isArray(auditData.audit) ? auditData.audit : []);
+      if (txResponse.ok) setBlockchainTransactions(Array.isArray(txData.transactions) ? txData.transactions : []);
+      if (statusResponse.ok) setBlockchainStatus(statusData);
+      if (walletAuditResponse.ok) setWalletGovernanceAudit(Array.isArray(walletAuditData.audit) ? walletAuditData.audit : []);
+      if (walletResponse.ok) setMasterAdminWallet(walletData.masterAdminWallet || null);
+    } catch (error) { alert(error.message); }
+    finally { setGovernanceLoading(false); }
+  };
+
+  const reconcileBlockchainTransactions = async () => {
+    setReconciliationLoading(true);
+    try {
+      const response = await apiFetch(API_URL + "/master-admin/blockchain/reconcile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({})
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Blockchain receipt reconciliation failed.");
+      setReconciliationSummary(data.summary || null);
+      await fetchBlockchainGovernance();
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      setReconciliationLoading(false);
+    }
+  };
+
+  const grantBlockchainPermission = async (user, permission) => {
+    try {
+      const response = await apiFetch(API_URL + "/master-admin/blockchain/delegations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: user.id, permission })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Unable to delegate blockchain permission.");
+      await fetchBlockchainGovernance();
+    } catch (error) { alert(error.message); }
+  };
+
+  const revokeBlockchainPermission = async (delegation) => {
+    if (!window.confirm("Revoke this blockchain permission immediately? The account will no longer be authorized for future operations using it.")) return;
+    try {
+      const response = await apiFetch(API_URL + "/master-admin/blockchain/delegations/" + delegation.id, { method: "DELETE" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Unable to revoke permission.");
+      await fetchBlockchainGovernance();
+    } catch (error) { alert(error.message); }
+  };
+
+  const changeAccountRole = async (user, role) => {
+    const labels = { user: "standard user", reviewer: "reviewer", admin: "administrator" };
+    if (!window.confirm("Change " + user.username + "'s role to " + labels[role] + "? Any blockchain permissions that no longer fit will be revoked.")) return;
+    try {
+      const response = await apiFetch(API_URL + "/admin/users/" + user.id + "/role", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Unable to update account role.");
+      await Promise.all([fetchManagedUsers(), fetchBlockchainGovernance()]);
+      alert(data.message);
+    } catch (error) { alert(error.message); }
+  };
+
   const fetchAdminPortfolio = async () => {
     try {
       setAdminPortfolioLoading(true);
@@ -390,7 +492,7 @@ function App() {
   }, [currentUser?.id, currentUser?.role]);
 
   useEffect(() => {
-    if (currentUser?.role === "master_admin" && currentPage === "accounts") { fetchDatabaseOverview(); fetchLegacyDemoAccount(); }
+    if (currentUser?.role === "master_admin" && currentPage === "accounts") { fetchDatabaseOverview(); fetchLegacyDemoAccount(); fetchBlockchainGovernance(); }
   }, [currentUser?.id, currentUser?.role, currentPage]);
 
   useEffect(() => {
@@ -564,12 +666,88 @@ function App() {
     }
   };
 
+  const registerProjectOnChain = async (project) => {
+    if (!window.ethereum) return alert("MetaMask was not detected. Install or unlock MetaMask first.");
+    if (!window.confirm("Prepare an on-chain registration for this project? MetaMask will ask you to review and sign a blockchain transaction. Gas fees apply.")) return;
+    try {
+      setActionId("chain-register-" + project.id);
+      const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+      const from = accounts?.[0];
+      if (!from) throw new Error("Connect the wallet linked to your CarbonChain account.");
+      const preparedResponse = await apiFetch(`${API_URL}/projects/${project.id}/blockchain-registration/prepare`, { method:"POST" });
+      const preparedData = await preparedResponse.json().catch(() => ({}));
+      if (!preparedResponse.ok) throw new Error(preparedData.message || "Could not prepare blockchain registration.");
+      const tx = preparedData.transaction;
+      const chainHex = await window.ethereum.request({ method:"eth_chainId" });
+      if (from.toLowerCase() !== tx.from.toLowerCase()) throw new Error("MetaMask account does not match your linked CarbonChain wallet.");
+      if (Number.parseInt(chainHex,16) !== Number(tx.chainId)) throw new Error("Switch MetaMask to the configured CarbonChain network.");
+      const transactionHash = await window.ethereum.request({ method:"eth_sendTransaction", params:[{ from, to:tx.contractAddress, data:tx.data }] });
+      const submittedResponse = await apiFetch(`${API_URL}/projects/${project.id}/blockchain-registration/submitted`, {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ transactionHash })
+      });
+      const submitted = await submittedResponse.json().catch(() => ({}));
+      if (!submittedResponse.ok) throw new Error("Transaction was sent (" + transactionHash + ") but CarbonChain could not verify its submission: " + (submitted.message || "unknown error") + ". Keep the hash for support.");
+      await refreshData();
+      alert("Project registration transaction submitted and recorded.\nTransaction: " + transactionHash + "\nThis is not yet a confirmed registration. Wait for blockchain confirmations.");
+    } catch (error) {
+      alert(error?.code === 4001 ? "You rejected the MetaMask transaction." : error.message);
+    } finally { setActionId(null); }
+  };
+
+  const checkProjectBlockchainRegistration = async (project) => {
+    try {
+      setActionId("chain-status-" + project.id);
+      const response = await apiFetch(`${API_URL}/projects/${project.id}/blockchain-registration/status`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Could not read the project registration from blockchain.");
+      await refreshData();
+      alert(data.status === "CONFIRMED"
+        ? "Blockchain registration confirmed. On-chain token ID: " + data.tokenId
+        : "The project registration is not yet visible as confirmed on-chain. Check again after the transaction is mined.");
+    } catch (error) { alert(error.message); }
+    finally { setActionId(null); }
+  };
+
+  const submitProjectLifecycleTransaction = async (project, kind, amount = null) => {
+    if (!window.ethereum) return alert("MetaMask was not detected. Install or unlock MetaMask first.");
+    const label = kind === "verification" ? "record human verification on-chain" : "issue ERC-1155 carbon credits on-chain";
+    if (!window.confirm("Prepare to " + label + "? MetaMask will show the transaction for review. Gas fees apply.")) return;
+    const prefix = kind === "verification" ? "blockchain-verification" : "blockchain-issuance";
+    try {
+      setActionId("chain-" + kind + "-" + project.id);
+      const accounts = await window.ethereum.request({ method:"eth_requestAccounts" });
+      const from = accounts?.[0];
+      if (!from) throw new Error("Connect the wallet linked to your CarbonChain account.");
+      const preparedResponse = await apiFetch(`${API_URL}/projects/${project.id}/${prefix}/prepare`, {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(kind === "issuance" ? {amount} : {})
+      });
+      const prepared = await preparedResponse.json().catch(() => ({}));
+      if (!preparedResponse.ok) throw new Error(prepared.message || "Could not prepare blockchain transaction.");
+      const tx = prepared.transaction;
+      const chainHex = await window.ethereum.request({ method:"eth_chainId" });
+      if (from.toLowerCase() !== tx.from.toLowerCase()) throw new Error("MetaMask account does not match your linked CarbonChain wallet.");
+      if (Number.parseInt(chainHex,16) !== Number(tx.chainId)) throw new Error("Switch MetaMask to the configured CarbonChain network.");
+      const transactionHash = await window.ethereum.request({ method:"eth_sendTransaction", params:[{from,to:tx.contractAddress,data:tx.data}] });
+      const submittedResponse = await apiFetch(`${API_URL}/projects/${project.id}/${prefix}/submitted`, {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({transactionHash})
+      });
+      const submitted = await submittedResponse.json().catch(() => ({}));
+      if (!submittedResponse.ok) throw new Error("Transaction was sent (" + transactionHash + ") but CarbonChain could not verify its submission: " + (submitted.message || "unknown error") + ". Keep the hash for support.");
+      await refreshData();
+      alert((kind === "verification" ? "Verification" : "Credit issuance") + " transaction submitted.\nTransaction: " + transactionHash + "\nApplication status changes only after the Master Admin reconciliation validates the confirmed contract event.");
+    } catch (error) {
+      alert(error?.code === 4001 ? "You rejected the MetaMask transaction." : error.message);
+    } finally { setActionId(null); }
+  };
+
+  const verifyProjectOnChain = async (project) => submitProjectLifecycleTransaction(project,"verification");
+
   const issueProjectCredits = async (project) => {
-    const input = window.prompt("Enter approved credits to issue. Estimated reduction: " + project.carbonReduction + " tCO₂e", String(project.carbonReduction));
+    const input = window.prompt("Enter whole-number ERC-1155 credits to issue. Estimated reduction: " + project.carbonReduction + " tCO₂e", String(Math.floor(Number(project.carbonReduction))));
     if (input === null) return;
     const credits = Number(input);
-    if (!Number.isFinite(credits) || credits <= 0) return alert("Enter a valid positive credit quantity.");
-    await performAction(project.id, "issue", credits + " carbon credits issued.", { credits });
+    if (!Number.isSafeInteger(credits) || credits <= 0) return alert("Enter a valid whole-number credit quantity. Fractional ERC-1155 units are not supported by the current contract.");
+    await submitProjectLifecycleTransaction(project,"issuance",String(credits));
   };
 
   const tokenizeProject = async (project) => {
@@ -577,7 +755,7 @@ function App() {
     if (input === null) return;
     const pricePerCredit = Number(input);
     if (!Number.isFinite(pricePerCredit) || pricePerCredit <= 0) return alert("Enter a valid price greater than zero.");
-    await performAction(project.id, "tokenize", "Credits tokenized and listed at the admin-set price.", { pricePerCredit });
+    await performAction(project.id, "tokenize", "A simulated marketplace listing was created. This does not transfer ERC-1155 tokens on-chain.", { pricePerCredit });
   };
 
   const updateCreditPrice = async (item) => {
@@ -792,7 +970,7 @@ function App() {
         <header>
           <h1>CarbonChain</h1>
           <p>
-            Carbon-credit management prototype with simulated issuance and trading
+            On-chain project registration, verification and issuance with a simulated marketplace
           </p>
         </header>
 
@@ -842,7 +1020,7 @@ function App() {
         <h1>CarbonChain</h1>
 
         <p>
-          Carbon-credit management prototype with simulated issuance and trading
+          On-chain project registration, verification and issuance with a simulated marketplace
         </p>
         <div className="demo-user-control">
           <span>Signed in as <strong>{currentUser.username}</strong> ({currentUser.role.replaceAll("_", " ")})</span>
@@ -863,6 +1041,7 @@ function App() {
             ["marketplace", "Marketplace"],
             ["portfolio", isStaff ? "Platform Portfolios" : "My Portfolio"],
             ["transactions", "Transactions"],
+            ["wallet", "Wallet"],
             ["retirement", "Retirements"],
             ["notifications", `Notifications${unreadNotifications ? ` (${unreadNotifications})` : ""}`],
             ...(isStaff ? [["cancellations", "Cancellation Log"]] : []),
@@ -877,11 +1056,14 @@ function App() {
           marketplace: "Carbon Credit Marketplace",
           portfolio: isStaff ? "Platform Credit Portfolios" : "My Carbon Portfolio",
           transactions: isStaff ? "Platform Trading History" : "My Trading History",
+          wallet: "Wallet Connection",
           retirement: "Retirement Management",
           notifications: "Notifications",
           cancellations: "Project Cancellation Log",
           accounts: "Account Management",
         })[currentPage]}</h2>
+
+        {currentPage === "wallet" && <WalletConnection />}
 
         {currentPage === "dashboard" && (
         <div className="stats">
@@ -908,12 +1090,12 @@ function App() {
           </div>
 
           <div className="card">
-            <h3>Credits Tokenized</h3>
+            <h3>Simulated Marketplace Listings</h3>
             <p>{stats.tokenizedCredits} tCO₂e</p>
           </div>
 
           <div className="card">
-            <h3>Credits Retired</h3>
+            <h3>Simulated Retirements</h3>
             <p>
               {stats.creditsRetired} tCO₂e
             </p>
@@ -951,7 +1133,7 @@ function App() {
         {currentPage === "accounts" && isMasterAdmin && (
           <section className="admin-users-section">
             <div className="section-header">
-              <div><h2>Master Admin: Account Management</h2><p>Only you can grant or remove administrator privileges.</p></div>
+              <div><h2>Master Admin: Account Management</h2><p>Only the protected Master Admin root can assign User, Reviewer and Admin roles or delegate blockchain permissions.</p></div>
               <button type="button" onClick={fetchManagedUsers} disabled={usersLoading}>{usersLoading ? "Refreshing..." : "Refresh Accounts"}</button>
             </div>
             {usersLoading ? <p>Loading registered accounts...</p> : (
@@ -960,10 +1142,16 @@ function App() {
                   <div className="admin-user-row" key={user.id}>
                     <div><strong>{user.username}</strong><small>{user.email}</small></div>
                     <span className={`role-badge role-${user.role}`}>{user.role.replace("_", " ")}</span>
-                    {user.role === "master_admin" ? <span className="master-admin-label">Protected master account</span> : (
-                      <button type="button" onClick={() => changeUserRole(user, user.role === "admin" ? "user" : "admin")}>
-                        {user.role === "admin" ? "Remove Adminship" : "Make Admin"}
-                      </button>
+                    {user.id === blockchainGovernance.rootUserId || user.role === "master_admin" ? (
+                      <span className="master-admin-label">Protected Master Admin root</span>
+                    ) : (
+                      <div className="project-actions">
+                        <select aria-label={"Role for " + user.username} value={user.role} onChange={(event) => changeAccountRole(user, event.target.value)}>
+                          <option value="user">User</option>
+                          <option value="reviewer">Reviewer</option>
+                          <option value="admin">Admin</option>
+                        </select>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -973,6 +1161,120 @@ function App() {
           </section>
         )}
 
+
+        {currentPage === "accounts" && isMasterAdmin && (
+          <section className="project-section database-control-section">
+            <div className="section-header">
+              <div><h2>Blockchain Governance</h2><p className="section-note">Master Admin is the root authority. Admins and Reviewers receive only individually delegated permissions.</p></div>
+              <button type="button" onClick={fetchBlockchainGovernance} disabled={governanceLoading}>{governanceLoading ? "Refreshing..." : "Refresh Governance"}</button>
+            </div>
+            <div className="database-warning">
+              <strong>Root authority protected</strong>
+              <p>Root account ID: {blockchainGovernance.rootUserId ?? "Not established yet"}. Only this Master Admin can grant or revoke operational blockchain permissions. No delegated permission can administer roles or change the root account.</p>
+              <p>Revocation blocks future application-authorized operations. It cannot reverse a transaction already broadcast or confirmed on a public blockchain.</p>
+              <p><strong>On-chain Master Admin wallet:</strong> {masterAdminWallet ? <code>{masterAdminWallet.walletAddress} (Chain ID {masterAdminWallet.chainId})</code> : "Not linked yet. Link a wallet from the Wallet page to establish the root wallet."}</p>
+              <p><strong>On-chain boundary:</strong> application delegations do not automatically grant Solidity roles. Wallet ownership is now verified with a short-lived signed challenge, but transaction signing and contract-role synchronization remain separate steps.</p>
+            </div>
+            <h3>Delegated permissions</h3>
+            {governanceLoading ? <p>Loading governance records...</p> : blockchainGovernance.delegations.length === 0 ? (
+              <div className="empty">No blockchain permissions have been delegated.</div>
+            ) : (
+              <div className="project-list">
+                {blockchainGovernance.delegations.map((delegation) => (
+                  <article className="project-card" key={delegation.id}>
+                    <div className="project-info">
+                      <h3>{delegation.username} <span className={`role-badge role-${delegation.role}`}>{delegation.role}</span></h3>
+                      <p><strong>Permission:</strong> {delegation.permission.replaceAll("_", " ")}</p>
+                      <p><strong>Granted by:</strong> {delegation.grantedByName} | <strong>Granted:</strong> {delegation.grantedAt}</p>
+                      {delegation.revokedAt && <p><strong>Revoked:</strong> {delegation.revokedAt}</p>}
+                    </div>
+                    {!delegation.revokedAt && <button type="button" className="delete-btn" onClick={() => revokeBlockchainPermission(delegation)}>Revoke immediately</button>}
+                  </article>
+                ))}
+              </div>
+            )}
+            <h3>Grant a permission</h3>
+            <div className="project-list">
+              {managedUsers.filter(user => ["admin", "reviewer"].includes(user.role) && user.id !== blockchainGovernance.rootUserId).map(user => (
+                <article className="project-card" key={user.id}>
+                  <div className="project-info">
+                    <h3>{user.username} <span className={`role-badge role-${user.role}`}>{user.role}</span></h3>
+                    <p>{user.email}</p>
+                    <div className="project-actions">
+                      {blockchainGovernance.permissions.map(permission => {
+                        const active = blockchainGovernance.delegations.some(item => item.userId === user.id && item.permission === permission && !item.revokedAt);
+                        return <button key={permission} type="button" disabled={active || governanceLoading} onClick={() => grantBlockchainPermission(user, permission)}>
+                          {active ? "Granted: " + permission.replaceAll("_", " ") : "Grant: " + permission.replaceAll("_", " ")}
+                        </button>;
+                      })}
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+            <h3>Blockchain connection and emergency status</h3>
+            <div className="stats">
+              <div className="card"><h3>Integration</h3><p>{blockchainStatus?.enabled ? "Enabled" : "Disabled"}</p></div>
+              <div className="card"><h3>RPC connection</h3><p>{blockchainStatus?.connected ? "Connected" : "Not connected"}</p></div>
+              <div className="card"><h3>Network</h3><p>{blockchainStatus?.network || "Not configured"}</p></div>
+              <div className="card"><h3>Writes</h3><p>{blockchainStatus?.writesEnabled ? "Enabled" : "Disabled"}</p></div>
+            </div>
+            <p className="section-note">{blockchainStatus?.message || "Blockchain status has not been checked."}</p>
+            <h3>On-chain transaction monitor</h3>
+            <div className="database-warning">
+              <p>Receipt reconciliation is read-only. It checks submitted transaction hashes against the configured RPC and updates local status only after the required on-chain confirmations.</p>
+              <button type="button" onClick={reconcileBlockchainTransactions} disabled={reconciliationLoading || !blockchainStatus?.connected}>
+                {reconciliationLoading ? "Checking receipts..." : "Reconcile submitted transactions"}
+              </button>
+              {reconciliationSummary && <p><strong>Last check:</strong> {reconciliationSummary.checked} checked, {reconciliationSummary.pending} pending, {reconciliationSummary.awaitingConfirmations} awaiting confirmations, {reconciliationSummary.confirmed} confirmed, {reconciliationSummary.failed} failed, {reconciliationSummary.skipped} skipped.</p>}
+            </div>
+            {blockchainTransactions.length === 0 ? <div className="empty">No blockchain transaction records yet.</div> : (
+              <div className="project-list">
+                {blockchainTransactions.map(tx => (
+                  <article className="project-card" key={tx.id}>
+                    <div className="project-info">
+                      <h3>{tx.operation.replaceAll("_", " ")} <span className={`role-badge role-${tx.status.toLowerCase()}`}>{tx.status}</span></h3>
+                      <p><strong>Project:</strong> {tx.projectId ?? "N/A"} | <strong>Chain:</strong> {tx.chainId ?? "Not assigned"}</p>
+                      <p><strong>Transaction hash:</strong> {tx.transactionHash || "Not submitted"}</p>
+                      <p><strong>Created:</strong> {tx.createdAt}</p>
+                      {tx.errorMessage && <p><strong>Failure:</strong> {tx.errorMessage}</p>}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+            <h3>Wallet governance audit</h3>
+            {walletGovernanceAudit.length === 0 ? <div className="empty">No wallet-linking events recorded yet.</div> : (
+              <div className="project-list">
+                {walletGovernanceAudit.map(entry => (
+                  <article className="project-card" key={entry.id}>
+                    <div className="project-info">
+                      <h3>{entry.action.replaceAll("_", " ")}</h3>
+                      <p><strong>Wallet:</strong> <code>{entry.walletAddress}</code></p>
+                      <p><strong>Actor:</strong> {entry.actorName || "Deleted account"} | <strong>Chain:</strong> {entry.chainId}</p>
+                      <p><strong>When:</strong> {entry.createdAt}</p>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+            <h3>Governance audit history</h3>
+            {blockchainAudit.length === 0 ? <div className="empty">No governance changes recorded yet.</div> : (
+              <div className="project-list">
+                {blockchainAudit.map(entry => (
+                  <article className="project-card" key={entry.id}>
+                    <div className="project-info">
+                      <h3>{entry.action.replaceAll("_", " ")}</h3>
+                      <p><strong>Actor:</strong> {entry.actorName || "Deleted account"} | <strong>Target:</strong> {entry.targetName || "N/A"}</p>
+                      <p><strong>Permission:</strong> {entry.permission || "Account role"}</p>
+                      <p><strong>When:</strong> {entry.createdAt}</p>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
         {currentPage === "accounts" && isMasterAdmin && (
           <section className="project-section database-control-section">
@@ -1325,6 +1627,16 @@ function App() {
 
                     </div>
 
+                    {(project.blockchainRegistrationStatus || project.blockchainVerificationStatus || project.blockchainIssuanceStatus) && (
+                      <div className="oracle-result">
+                        <strong>Blockchain lifecycle:</strong>
+                        {project.blockchainRegistrationStatus && <small>Registration: {project.blockchainRegistrationStatus.replaceAll("_"," ")}</small>}
+                        {project.blockchainVerificationStatus && <small>Human verification: {project.blockchainVerificationStatus.replaceAll("_"," ")}</small>}
+                        {project.blockchainIssuanceStatus && <small>Credit issuance: {project.blockchainIssuanceStatus.replaceAll("_"," ")}</small>}
+                        {project.blockchainTokenId && <small>On-chain token ID: {project.blockchainTokenId}</small>}
+                      </div>
+                    )}
+
                     {project.oracleAssessmentStatus && (
                       <div className="oracle-result">
                         <strong>Python screening:</strong>{" "}
@@ -1348,6 +1660,17 @@ function App() {
 
                     <div className="project-actions">
 
+                      {project.status === "Pending Verification" && isStaff && (!project.blockchainRegistrationTx || project.blockchainRegistrationStatus === "FAILED") && (
+                        <button className="screen-btn" disabled={actionId === `chain-register-${project.id}`} onClick={() => registerProjectOnChain(project)}>
+                          {actionId === `chain-register-${project.id}` ? "Waiting for MetaMask..." : "Register on Blockchain"}
+                        </button>
+                      )}
+                      {project.blockchainRegistrationTx && (
+                        <button className="screen-btn" disabled={actionId === `chain-status-${project.id}`} onClick={() => checkProjectBlockchainRegistration(project)}>
+                          {actionId === `chain-status-${project.id}` ? "Checking chain..." : project.blockchainRegistrationStatus === "CONFIRMED" ? "Refresh Blockchain Record" : "Check Blockchain Confirmation"}
+                        </button>
+                      )}
+
                       {project.status === "Pending Verification" && (
                         <>
                           {(project.ownerId === currentUser.id || isStaff) && <button className="edit-btn" onClick={() => handleEditProject(project)}>Edit Project</button>}
@@ -1363,40 +1686,34 @@ function App() {
                                 : "Run Evidence Screening"}
                           </button>}
 
-                          {project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && (["reviewer", "admin", "master_admin"].includes(currentUser.role)) && (
+                          {project.oracleAssessmentStatus === "READY_FOR_HUMAN_REVIEW" && project.blockchainRegistrationStatus === "CONFIRMED" && project.blockchainVerificationStatus !== "SUBMITTED" && (["reviewer", "admin", "master_admin"].includes(currentUser.role)) && (
                             <button
                               className="verify-btn"
-                              disabled={actionId === `verify-${project.id}`}
-                              onClick={() =>
-                                performAction(
-                                  project.id,
-                                  "verify",
-                                  "Human review marked complete. Project is now eligible for simulated credit issuance."
-                                )
-                              }
+                              disabled={actionId === `chain-verification-${project.id}`}
+                              onClick={() => verifyProjectOnChain(project)}
                             >
-                              {actionId === `verify-${project.id}`
-                                ? "Approving..."
-                                : "Approve after Human Review"}
+                              {actionId === `chain-verification-${project.id}`
+                                ? "Waiting for MetaMask..."
+                                : "Record Verification On-Chain"}
                             </button>
                           )}
                         </>
                       )}
 
-                      {(["reviewer", "admin", "master_admin"].includes(currentUser.role)) && project.status === "Verified" && (
+                      {(["reviewer", "admin", "master_admin"].includes(currentUser.role)) && project.status === "Verified" && project.blockchainIssuanceStatus !== "SUBMITTED" && (
 
                         <button
                           className="issue-btn"
                           disabled={
                             actionId ===
-                            `issue-${project.id}`
+                            `chain-issuance-${project.id}`
                           }
                           onClick={() => issueProjectCredits(project)}
                         >
                           {actionId ===
-                          `issue-${project.id}`
+                          `chain-issuance-${project.id}`
                             ? "Issuing..."
-                            : "Issue Credits"}
+                            : "Issue Credits On-Chain"}
                         </button>
 
                       )}
@@ -1414,7 +1731,7 @@ function App() {
                           {actionId ===
                           `tokenize-${project.id}`
                             ? "Tokenizing..."
-                            : "Tokenize Credits"}
+                            : "Create Marketplace Listing (Simulated)"}
                         </button>
 
                       )}

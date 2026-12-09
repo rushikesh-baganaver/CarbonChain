@@ -5,6 +5,29 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 require("dotenv").config();
+const { getBlockchainStatus } = require("./blockchain");
+const { prepareContractRoleChange, verifySubmittedRoleTransaction } = require("./blockchain-role-sync");
+const { prepareProjectRegistration, verifyProjectRegistrationTransaction } = require("./blockchain-project-registration");
+const { prepareProjectVerification, prepareCreditIssuance, verifyLifecycleTransaction, confirmLifecycleTransaction, markLifecycleTransactionFailed } = require("./blockchain-project-lifecycle");
+const { createBlockchainTransactionTable, createTransactionIntent, transitionTransaction, listBlockchainTransactions } = require("./blockchain-transactions");
+const { reconcileSubmittedTransactions } = require("./blockchain-reconciliation");
+const {
+  createWalletTables,
+  createWalletChallenge,
+  getWalletForUser,
+  verifyAndLinkWallet,
+  unlinkWallet
+} = require("./blockchain-wallets");
+const {
+  PERMISSIONS: BLOCKCHAIN_PERMISSIONS,
+  createBlockchainGovernanceTables,
+  establishMasterAdminRoot,
+  isMasterAdminRoot,
+  listDelegations,
+  grantDelegation,
+  revokeDelegation,
+  hasBlockchainPermission
+} = require("./blockchain-governance");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -18,6 +41,9 @@ app.use(express.json());
 
 const db = new Database("carbonchain.db");
 db.pragma("foreign_keys = ON");
+
+// Preserve blockchain transaction audit records independently of project cleanup.
+createBlockchainTransactionTable(db);
 
 function addColumnIfMissing(table, column, definition) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all();
@@ -48,6 +74,18 @@ addColumnIfMissing("projects", "retiredCredits", "REAL NOT NULL DEFAULT 0");
 addColumnIfMissing("projects", "oracleAssessmentStatus", "TEXT");
 addColumnIfMissing("projects", "oracleAssessmentId", "TEXT");
 addColumnIfMissing("projects", "oracleAssessedAt", "TEXT");
+addColumnIfMissing("projects", "blockchainProjectRef", "TEXT");
+addColumnIfMissing("projects", "blockchainRegistrationStatus", "TEXT");
+addColumnIfMissing("projects", "blockchainRegistrationTx", "TEXT");
+addColumnIfMissing("projects", "blockchainTokenId", "TEXT");
+addColumnIfMissing("projects", "blockchainVerificationStatus", "TEXT");
+addColumnIfMissing("projects", "blockchainVerificationHash", "TEXT");
+addColumnIfMissing("projects", "blockchainVerificationTx", "TEXT");
+addColumnIfMissing("projects", "blockchainIssuanceStatus", "TEXT");
+addColumnIfMissing("projects", "blockchainIssuanceTx", "TEXT");
+addColumnIfMissing("projects", "blockchainIssuanceRef", "TEXT");
+addColumnIfMissing("projects", "blockchainIssuanceRecipient", "TEXT");
+addColumnIfMissing("projects", "blockchainIssuanceAmount", "TEXT");
 
 db.prepare(`
   CREATE TABLE IF NOT EXISTS oracle_assessments (
@@ -94,6 +132,14 @@ if (!existingMasterAdmin) {
     db.prepare("UPDATE users SET role = ? WHERE id = ?").run("master_admin", earliestRegisteredAccount.id);
   }
 }
+
+// Governance tables must be initialized only after the users table and its
+// authentication migrations exist. The first Master Admin becomes immutable root.
+createBlockchainGovernanceTables(db);
+establishMasterAdminRoot(db);
+createWalletTables(db);
+db.exec("CREATE TABLE IF NOT EXISTS blockchain_project_registration_intents (id INTEGER PRIMARY KEY AUTOINCREMENT, projectId INTEGER NOT NULL, actorId INTEGER NOT NULL, projectRef TEXT NOT NULL, metadataURI TEXT NOT NULL, fromAddress TEXT NOT NULL, chainId INTEGER NOT NULL, contractAddress TEXT NOT NULL, calldata TEXT NOT NULL, payloadHash TEXT NOT NULL, status TEXT NOT NULL DEFAULT \"PREPARED\", createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(projectId) REFERENCES projects(id), FOREIGN KEY(actorId) REFERENCES users(id))");
+db.exec("CREATE TABLE IF NOT EXISTS blockchain_project_lifecycle_intents (id INTEGER PRIMARY KEY AUTOINCREMENT, projectId INTEGER NOT NULL, actorId INTEGER NOT NULL, operation TEXT NOT NULL, projectRef TEXT NOT NULL, referenceHash TEXT, recipient TEXT, amount TEXT, fromAddress TEXT NOT NULL, chainId INTEGER NOT NULL, contractAddress TEXT NOT NULL, calldata TEXT NOT NULL, payloadHash TEXT NOT NULL, status TEXT NOT NULL DEFAULT \"PREPARED\", createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(projectId) REFERENCES projects(id), FOREIGN KEY(actorId) REFERENCES users(id))");
 // Carbon credit tokens
 
 db.prepare(`
@@ -350,6 +396,22 @@ function requireRole(...roles) {
   };
 }
 
+function requireMasterAdminRoot(req, res, next) {
+  if (!req.user || req.user.role !== "master_admin" || !isMasterAdminRoot(db, req.user.id)) {
+    return res.status(403).json({ message: "Only the protected Master Admin root account can perform this action." });
+  }
+  next();
+}
+
+function requireBlockchainPermission(permission) {
+  return (req, res, next) => {
+    if (!req.user || !hasBlockchainPermission(db, req.user.id, permission)) {
+      return res.status(403).json({ message: "Master Admin has not delegated this blockchain permission to your account." });
+    }
+    next();
+  };
+}
+
 function getOwnedProject(id, userId) {
   return db.prepare("SELECT * FROM projects WHERE id = ? AND ownerId = ?").get(id, userId);
 }
@@ -367,6 +429,191 @@ function errorResponse(res, error, message) {
 // ======================================================
 // HEALTH CHECK AND USERS
 // ======================================================
+app.get("/api/blockchain/status", requireAuth, async (req, res) => {
+  try {
+    const status = await getBlockchainStatus();
+    return res.json(status);
+  } catch (error) {
+    console.error("Blockchain status check failed:", error);
+    return res.status(503).json({
+      enabled: process.env.BLOCKCHAIN_ENABLED === "true",
+      connected: false,
+      message: "Blockchain connection is unavailable. Existing SQLite workflows are unaffected."
+    });
+  }
+});
+
+// Wallet ownership proof. A signed one-time challenge links an EVM address
+// to the authenticated CarbonChain account; this does not submit a transaction.
+app.get("/api/wallet", requireAuth, (req, res) => {
+  const root = db.prepare("SELECT rootUserId FROM master_admin_guard WHERE id = 1").get();
+  return res.json(getWalletForUser(db, req.user.id, root?.rootUserId));
+});
+
+app.post("/api/wallet/challenge", requireAuth, (req, res) => {
+  try {
+    const configuredOrigin = String(process.env.APP_ORIGIN || "").trim();
+    const requestOrigin = String(req.headers.origin || "").trim();
+    if (configuredOrigin && requestOrigin && configuredOrigin !== requestOrigin) {
+      return res.status(403).json({ message: "Wallet linking is only allowed from the configured CarbonChain application origin." });
+    }
+    const origin = configuredOrigin || requestOrigin || "http://localhost:5173";
+    const challenge = createWalletChallenge(db, {
+      userId: req.user.id,
+      chainId: req.body.chainId,
+      origin
+    });
+    return res.status(201).json(challenge);
+  } catch (error) {
+    return res.status(400).json({ message: error.message });
+  }
+});
+
+app.post("/api/wallet/verify", requireAuth, async (req, res) => {
+  try {
+    const root = db.prepare("SELECT rootUserId FROM master_admin_guard WHERE id = 1").get();
+    const result = await verifyAndLinkWallet(db, {
+      userId: req.user.id,
+      challengeId: req.body.challengeId,
+      signature: req.body.signature,
+      rootUserId: root?.rootUserId
+    });
+    return res.json({ message: "Wallet ownership verified and linked successfully.", ...result });
+  } catch (error) {
+    return res.status(400).json({ message: error.message });
+  }
+});
+
+app.delete("/api/wallet", requireAuth, (req, res) => {
+  const root = db.prepare("SELECT rootUserId FROM master_admin_guard WHERE id = 1").get();
+  try {
+    return res.json(unlinkWallet(db, { userId: req.user.id, rootUserId: root?.rootUserId }));
+  } catch (error) {
+    return res.status(error.code === "ROOT_WALLET_PROTECTED" ? 403 : 400).json({ message: error.message });
+  }
+});
+
+// Read-only transaction history for platform staff. No endpoint submits
+// transactions or changes ledger state until signing and reconciliation exist.
+app.get("/api/blockchain/transactions", requireAuth, requireBlockchainPermission("VIEW_TRANSACTIONS"), (req, res) => {
+  try {
+    const result = listBlockchainTransactions(db, {
+      limit: req.query.limit,
+      offset: req.query.offset,
+      status: req.query.status,
+      projectId: req.query.projectId
+    });
+    return res.json(result);
+  } catch (error) {
+    return res.status(400).json({ message: error.message });
+  }
+});
+
+// Master Admin is the only authority that can grant or revoke delegated
+// blockchain permissions. No operational permission can grant governance power.
+app.get("/api/master-admin/blockchain/governance", requireAuth, requireMasterAdminRoot, (req, res) => {
+  return res.json({
+    rootUserId: db.prepare("SELECT rootUserId FROM master_admin_guard WHERE id = 1").get()?.rootUserId ?? null,
+    permissions: BLOCKCHAIN_PERMISSIONS,
+    delegations: listDelegations(db)
+  });
+});
+
+app.post("/api/master-admin/blockchain/delegations", requireAuth, requireMasterAdminRoot, (req, res) => {
+  try {
+    const result = grantDelegation(db, {
+      actorId: req.user.id,
+      userId: req.body.userId,
+      permission: req.body.permission
+    });
+    return res.status(result.created ? 201 : 200).json(result);
+  } catch (error) {
+    const status = error.code === "NOT_FOUND" ? 404 : 400;
+    return res.status(status).json({ message: error.message });
+  }
+});
+
+app.delete("/api/master-admin/blockchain/delegations/:id", requireAuth, requireMasterAdminRoot, (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid delegation ID." });
+    return res.json(revokeDelegation(db, { actorId: req.user.id, delegationId: id }));
+  } catch (error) {
+    return res.status(error.code === "NOT_FOUND" ? 404 : 400).json({ message: error.message });
+  }
+});
+
+app.post("/api/master-admin/blockchain/role-sync/prepare", requireAuth, requireMasterAdminRoot, async (req, res) => {
+  try {
+    const prepared = await prepareContractRoleChange(db, {
+      actorId: req.user.id,
+      targetUserId: req.body.targetUserId,
+      permission: req.body.permission,
+      action: req.body.action
+    });
+    return res.json({
+      message: "Contract role call prepared. No transaction has been sent.",
+      transaction: prepared
+    });
+  } catch (error) {
+    return res.status(400).json({ message: error.message });
+  }
+});
+
+app.post("/api/master-admin/blockchain/role-sync/submitted", requireAuth, requireMasterAdminRoot, async (req, res) => {
+  try {
+    const verified = await verifySubmittedRoleTransaction(db, {
+      actorId: req.user.id,
+      transactionHash: req.body.transactionHash
+    });
+    const intent = createTransactionIntent(db, verified);
+    const transaction = intent.transaction.status === "PENDING"
+      ? transitionTransaction(db, intent.transaction.id, "SUBMITTED", { transactionHash: verified.transactionHash })
+      : intent.transaction;
+    db.prepare("INSERT INTO blockchain_governance_audit (actorId,targetUserId,action,permission,detailsJson) VALUES (?,?,?,?,?)")
+      .run(req.user.id, db.prepare("SELECT userId FROM wallet_accounts WHERE lower(walletAddress) = ?").get(verified.toAddress.toLowerCase())?.userId || null,
+        "CONTRACT_ROLE_TRANSACTION_SUBMITTED", verified.permission,
+        JSON.stringify({ action: verified.operation, transactionHash: verified.transactionHash, transactionId: transaction.id }));
+    return res.status(201).json({ message: "MetaMask transaction verified and added to the transaction ledger.", transaction });
+  } catch (error) {
+    return res.status(400).json({ message: error.message });
+  }
+});
+
+app.post("/api/master-admin/blockchain/reconcile", requireAuth, requireMasterAdminRoot, async (req, res) => {
+  try {
+    const summary = await reconcileSubmittedTransactions(db, { minConfirmations: req.body.minConfirmations, onConfirmed: async (database, transaction, receipt) => { if (["PROJECT_VERIFICATION","CREDIT_ISSUANCE"].includes(transaction.operation)) await confirmLifecycleTransaction(database, transaction, receipt); }, onFailed: (database, transaction) => markLifecycleTransactionFailed(database, transaction) });
+    return res.json({ message: "Submitted blockchain transactions were checked against on-chain receipts.", summary });
+  } catch (error) {
+    return res.status(503).json({ message: error.message });
+  }
+});
+
+app.get("/api/master-admin/blockchain/wallet-audit", requireAuth, requireMasterAdminRoot, (req, res) => {
+  const limit = Math.min(200, Math.max(1, Number.parseInt(req.query.limit, 10) || 50));
+  const offset = Math.max(0, Number.parseInt(req.query.offset, 10) || 0);
+  const rows = db.prepare(`
+    SELECT a.*, u.username AS actorName
+    FROM wallet_governance_audit a
+    LEFT JOIN users u ON u.id = a.actorId
+    ORDER BY a.id DESC LIMIT ? OFFSET ?
+  `).all(limit, offset);
+  return res.json({ audit: rows, limit, offset });
+});
+
+app.get("/api/master-admin/blockchain/audit", requireAuth, requireMasterAdminRoot, (req, res) => {
+  const limit = Math.min(200, Math.max(1, Number.parseInt(req.query.limit, 10) || 50));
+  const offset = Math.max(0, Number.parseInt(req.query.offset, 10) || 0);
+  const rows = db.prepare(`
+    SELECT a.*, actor.username AS actorName, target.username AS targetName
+    FROM blockchain_governance_audit a
+    LEFT JOIN users actor ON actor.id = a.actorId
+    LEFT JOIN users target ON target.id = a.targetUserId
+    ORDER BY a.id DESC LIMIT ? OFFSET ?
+  `).all(limit, offset);
+  return res.json({ audit: rows, limit, offset });
+});
+
 
 app.get("/", (req, res) => {
   res.json({ message: "CarbonChain API is running", status: "OK", database: "SQLite connected" });
@@ -386,6 +633,7 @@ app.post("/api/auth/register", (req, res) => {
       const existingAccounts = db.prepare("SELECT COUNT(*) AS count FROM users WHERE email IS NOT NULL").get().count;
       const role = existingAccounts === 0 ? "master_admin" : "user";
       const result = db.prepare("INSERT INTO users (username, email, passwordHash, passwordSalt, role) VALUES (?, ?, ?, ?, ?)").run(username, email, passwordHash, salt, role);
+      if (role === "master_admin") db.prepare("INSERT OR IGNORE INTO master_admin_guard (id, rootUserId) VALUES (1, ?)").run(result.lastInsertRowid);
       const firstAccount = db.prepare("SELECT id FROM users WHERE email IS NOT NULL ORDER BY id ASC LIMIT 1").get();
       if (firstAccount) {
         db.prepare("UPDATE projects SET ownerId = ? WHERE ownerId IS NULL").run(firstAccount.id);
@@ -425,7 +673,7 @@ app.post("/api/auth/logout", requireAuth, (req, res) => {
   return res.json({ message: "Logged out successfully." });
 });
 // Only the original master administrator can view accounts or change admin privileges.
-app.get("/api/admin/users", requireAuth, requireRole("master_admin"), (req, res) => {
+app.get("/api/admin/users", requireAuth, requireMasterAdminRoot, (req, res) => {
   try {
     // Do not select createdAt here: older local databases may predate that column.
     const users = db.prepare("SELECT id, username, email, role FROM users WHERE email IS NOT NULL ORDER BY id ASC").all();
@@ -435,16 +683,25 @@ app.get("/api/admin/users", requireAuth, requireRole("master_admin"), (req, res)
   }
 });
 
-app.patch("/api/admin/users/:id/role", requireAuth, requireRole("master_admin"), (req, res) => {
+app.patch("/api/admin/users/:id/role", requireAuth, requireMasterAdminRoot, (req, res) => {
   const id = Number(req.params.id);
   const role = String(req.body.role || "");
   if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid user ID." });
-  if (!["user", "admin"].includes(role)) return res.status(400).json({ message: "Role must be user or admin. Master administrator status cannot be assigned or removed here." });
+  if (!["user", "reviewer", "admin"].includes(role)) return res.status(400).json({ message: "Role must be user, reviewer or admin. Master Admin status is permanently protected." });
   const target = db.prepare("SELECT id, username, role FROM users WHERE id = ? AND email IS NOT NULL").get(id);
   if (!target) return res.status(404).json({ message: "Account not found." });
-  if (target.role === "master_admin") return res.status(403).json({ message: "The master administrator account cannot be changed." });
-  db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, id);
-  return res.json({ message: role === "admin" ? "Administrator privileges granted." : "Administrator privileges removed.", user: { id, username: target.username, role } });
+  if (isMasterAdminRoot(db, id) || target.role === "master_admin") return res.status(403).json({ message: "The protected Master Admin root account cannot be changed." });
+  const update = db.transaction(() => {
+    db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, id);
+    if (!["admin", "reviewer"].includes(role)) {
+      db.prepare("UPDATE blockchain_role_delegations SET revokedBy = ?, revokedAt = CURRENT_TIMESTAMP WHERE userId = ? AND revokedAt IS NULL")
+        .run(req.user.id, id);
+    }
+    db.prepare("INSERT INTO blockchain_governance_audit (actorId,targetUserId,action,detailsJson) VALUES (?,?,?,?)")
+      .run(req.user.id, id, "ACCOUNT_ROLE_CHANGED", JSON.stringify({ from: target.role, to: role }));
+  });
+  update();
+  return res.json({ message: `Account role changed to ${role}. Any incompatible blockchain delegations were revoked.`, user: { id, username: target.username, role } });
 });
 // ======================================================
 // PROJECTS AND DASHBOARD
@@ -518,6 +775,113 @@ app.get("/api/stats", requireAuth, (req, res) => {
   } catch (error) {
     return errorResponse(res, error, "Failed to fetch dashboard statistics.");
   }
+});
+
+app.post("/api/projects/:id/blockchain-registration/prepare", requireAuth, async (req, res) => {
+  try {
+    const projectId = Number(req.params.id);
+    if (!Number.isSafeInteger(projectId) || projectId <= 0) return res.status(400).json({ message: "Invalid project ID." });
+    const prepared = await prepareProjectRegistration(db, { actorId: req.user.id, projectId });
+    const insert = db.prepare("INSERT INTO blockchain_project_registration_intents (projectId,actorId,projectRef,metadataURI,fromAddress,chainId,contractAddress,calldata,payloadHash) VALUES (?,?,?,?,?,?,?,?,?)").run(projectId,req.user.id,prepared.projectRef,prepared.metadataURI,prepared.from,prepared.chainId,prepared.contractAddress,prepared.data,prepared.payloadHash);
+    return res.json({ message: "Project registration prepared. Review and sign it in MetaMask; no transaction has been sent.", intentId: insert.lastInsertRowid, transaction: prepared });
+  } catch (error) { return res.status(400).json({ message: error.message }); }
+});
+
+app.post("/api/projects/:id/blockchain-registration/submitted", requireAuth, async (req, res) => {
+  try {
+    const projectId = Number(req.params.id);
+    if (!Number.isSafeInteger(projectId) || projectId <= 0) return res.status(400).json({ message: "Invalid project ID." });
+    const verified = await verifyProjectRegistrationTransaction(db, { actorId:req.user.id, projectId, transactionHash:req.body.transactionHash });
+    const transaction=db.transaction(() => {
+      const intent=createTransactionIntent(db,verified);
+      const row=intent.transaction.status==="PENDING" ? transitionTransaction(db,intent.transaction.id,"SUBMITTED",{transactionHash:verified.transactionHash}) : intent.transaction;
+      db.prepare("UPDATE blockchain_project_registration_intents SET status=? WHERE id=? AND status=?").run("SUBMITTED",verified.intentId,"PREPARED");
+      db.prepare("UPDATE projects SET blockchainProjectRef=?,blockchainRegistrationStatus=?,blockchainRegistrationTx=? WHERE id=?").run(verified.projectRef,"SUBMITTED",verified.transactionHash,projectId);
+      db.prepare("INSERT INTO blockchain_governance_audit (actorId,targetUserId,action,detailsJson) VALUES (?,?,?,?)").run(req.user.id,req.user.id,"PROJECT_REGISTRATION_TRANSACTION_SUBMITTED",JSON.stringify({projectId,projectRef:verified.projectRef,transactionHash:verified.transactionHash,transactionId:row.id}));
+      return row;
+    })();
+    return res.status(201).json({ message:"Project registration transaction verified and recorded. Wait for blockchain confirmations.", transaction, project:db.prepare("SELECT * FROM projects WHERE id=?").get(projectId) });
+  } catch (error) { return res.status(400).json({ message:error.message }); }
+});
+
+app.get("/api/projects/:id/blockchain-registration/status", requireAuth, async (req, res) => {
+  try {
+    const projectId = Number(req.params.id);
+    if (!Number.isSafeInteger(projectId) || projectId <= 0) return res.status(400).json({ message: "Invalid project ID." });
+    const project = db.prepare("SELECT * FROM projects WHERE id=?").get(projectId);
+    if (!project || (project.ownerId !== req.user.id && !["reviewer","admin","master_admin"].includes(req.user.role))) return res.status(404).json({ message:"Project not found." });
+    if (!project.blockchainProjectRef) return res.json({ status:"NOT_REGISTERED", project });
+    const rpcUrl = String(process.env.BLOCKCHAIN_RPC_URL || "").trim();
+    const contractAddress = String(process.env.BLOCKCHAIN_CONTRACT_ADDRESS || "").trim();
+    const chainId = Number(process.env.BLOCKCHAIN_CHAIN_ID);
+    if (!rpcUrl || !/^0x[a-fA-F0-9]{40}$/.test(contractAddress) || !Number.isSafeInteger(chainId)) return res.status(503).json({ message:"Blockchain RPC configuration is incomplete." });
+    const chain = Number(BigInt(await require("./blockchain-project-registration").rpcRequest(rpcUrl,"eth_chainId")));
+    if (chain !== chainId) return res.status(503).json({ message:"Configured blockchain network does not match." });
+    const selector = await require("./blockchain-project-registration").rpcRequest(rpcUrl,"web3_sha3",["0x"+Buffer.from("getProject(bytes32)").toString("hex")]);
+    const callData = String(selector).slice(0,10) + project.blockchainProjectRef.slice(2);
+    const result = await require("./blockchain-project-registration").rpcRequest(rpcUrl,"eth_call",[{to:contractAddress,data:callData},"latest"]);
+    if (!/^0x[0-9a-fA-F]{128,}$/.test(result)) return res.status(502).json({ message:"Contract returned an invalid project record." });
+    const tokenId = BigInt("0x"+result.slice(2,66));
+    const registered = BigInt("0x"+result.slice(66,130)) === 1n;
+    if (!registered) return res.json({ status:"SUBMITTED_NOT_CONFIRMED", project });
+    db.prepare("UPDATE projects SET blockchainRegistrationStatus=?,blockchainTokenId=? WHERE id=?").run("CONFIRMED",tokenId.toString(),projectId);
+    db.prepare("UPDATE blockchain_project_registration_intents SET status=? WHERE projectId=? AND status=?").run("CONFIRMED",projectId,"SUBMITTED");
+    return res.json({ status:"CONFIRMED", tokenId:tokenId.toString(), project:db.prepare("SELECT * FROM projects WHERE id=?").get(projectId) });
+  } catch (error) { return res.status(503).json({ message:error.message || "Unable to read blockchain registration status." }); }
+});
+
+app.post("/api/projects/:id/blockchain-verification/prepare", requireAuth, async (req,res) => {
+  try {
+    const projectId=Number(req.params.id);
+    if(!Number.isSafeInteger(projectId)||projectId<=0) return res.status(400).json({message:"Invalid project ID."});
+    const prepared=await prepareProjectVerification(db,{actorId:req.user.id,projectId});
+    const result=db.prepare("INSERT INTO blockchain_project_lifecycle_intents (projectId,actorId,operation,projectRef,referenceHash,fromAddress,chainId,contractAddress,calldata,payloadHash) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .run(projectId,req.user.id,prepared.operation,prepared.projectRef,prepared.verificationHash,prepared.from,prepared.chainId,prepared.contractAddress,prepared.data,prepared.payloadHash);
+    return res.json({message:"Verification transaction prepared. Review and sign it in MetaMask.",intentId:result.lastInsertRowid,transaction:prepared});
+  } catch(error) { return res.status(400).json({message:error.message}); }
+});
+app.post("/api/projects/:id/blockchain-verification/submitted", requireAuth, async (req,res) => {
+  try {
+    const projectId=Number(req.params.id);
+    if(!Number.isSafeInteger(projectId)||projectId<=0) return res.status(400).json({message:"Invalid project ID."});
+    const verified=await verifyLifecycleTransaction(db,{actorId:req.user.id,projectId,transactionHash:req.body.transactionHash,operation:"PROJECT_VERIFICATION"});
+    const transaction=db.transaction(() => {
+      const intent=createTransactionIntent(db,{...verified,projectId,operation:verified.operation});
+      const row=intent.transaction.status==="PENDING"?transitionTransaction(db,intent.transaction.id,"SUBMITTED",{transactionHash:verified.transactionHash}):intent.transaction;
+      db.prepare("UPDATE blockchain_project_lifecycle_intents SET status='SUBMITTED' WHERE id=? AND status='PREPARED'").run(verified.intentId);
+      const prepared=db.prepare("SELECT referenceHash FROM blockchain_project_lifecycle_intents WHERE id=?").get(verified.intentId);
+      db.prepare("UPDATE projects SET blockchainVerificationStatus='SUBMITTED',blockchainVerificationHash=? WHERE id=?").run(prepared.referenceHash,projectId);
+      return row;
+    })();
+    return res.status(201).json({message:"Verification transaction submitted and recorded. Project status will change only after a valid confirmed contract event.",transaction});
+  } catch(error) { return res.status(400).json({message:error.message}); }
+});
+app.post("/api/projects/:id/blockchain-issuance/prepare", requireAuth, async (req,res) => {
+  try {
+    const projectId=Number(req.params.id);
+    if(!Number.isSafeInteger(projectId)||projectId<=0) return res.status(400).json({message:"Invalid project ID."});
+    const prepared=await prepareCreditIssuance(db,{actorId:req.user.id,projectId,amount:req.body.amount});
+    const result=db.prepare("INSERT INTO blockchain_project_lifecycle_intents (projectId,actorId,operation,projectRef,referenceHash,recipient,amount,fromAddress,chainId,contractAddress,calldata,payloadHash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run(projectId,req.user.id,prepared.operation,prepared.projectRef,prepared.issuanceRef,prepared.recipient,prepared.amount,prepared.from,prepared.chainId,prepared.contractAddress,prepared.data,prepared.payloadHash);
+    return res.json({message:"Credit issuance prepared. Review and sign it in MetaMask.",intentId:result.lastInsertRowid,transaction:prepared});
+  } catch(error) { return res.status(400).json({message:error.message}); }
+});
+app.post("/api/projects/:id/blockchain-issuance/submitted", requireAuth, async (req,res) => {
+  try {
+    const projectId=Number(req.params.id);
+    if(!Number.isSafeInteger(projectId)||projectId<=0) return res.status(400).json({message:"Invalid project ID."});
+    const verified=await verifyLifecycleTransaction(db,{actorId:req.user.id,projectId,transactionHash:req.body.transactionHash,operation:"CREDIT_ISSUANCE"});
+    const transaction=db.transaction(() => {
+      const intent=createTransactionIntent(db,{...verified,projectId,operation:verified.operation});
+      const row=intent.transaction.status==="PENDING"?transitionTransaction(db,intent.transaction.id,"SUBMITTED",{transactionHash:verified.transactionHash}):intent.transaction;
+      db.prepare("UPDATE blockchain_project_lifecycle_intents SET status='SUBMITTED' WHERE id=? AND status='PREPARED'").run(verified.intentId);
+      const prepared=db.prepare("SELECT referenceHash,recipient,amount FROM blockchain_project_lifecycle_intents WHERE id=?").get(verified.intentId);
+      db.prepare("UPDATE projects SET blockchainIssuanceStatus='SUBMITTED',blockchainIssuanceRef=?,blockchainIssuanceRecipient=?,blockchainIssuanceAmount=? WHERE id=?")
+        .run(prepared.referenceHash,prepared.recipient,prepared.amount,projectId);
+      return row;
+    })();
+    return res.status(201).json({message:"Issuance transaction submitted and recorded. Credits enter the application ledger only after a valid confirmed CreditsIssued event.",transaction});
+  } catch(error) { return res.status(400).json({message:error.message}); }
 });
 
 app.post("/api/projects", requireAuth, (req, res) => {
@@ -652,38 +1016,11 @@ app.get("/api/projects/:id/assessments", requireAuth, (req, res) => {
 });
 
 app.put("/api/projects/:id/verify", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => {
-  try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
-    const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
-    if (!project) return res.status(404).json({ message: "Project not found." });
-    if (project.status !== "Pending Verification") return res.status(400).json({ message: "Project is not awaiting verification." });
-    if (project.oracleAssessmentStatus !== "READY_FOR_HUMAN_REVIEW") {
-      return res.status(400).json({
-        message: "Run the Python evidence screening first. A project must be marked READY_FOR_HUMAN_REVIEW before a human reviewer can approve it."
-      });
-    }
-    db.prepare("UPDATE projects SET status = 'Verified' WHERE id = ?").run(id);
-    res.json(db.prepare("SELECT * FROM projects WHERE id = ?").get(id));
-  } catch (error) {
-    return errorResponse(res, error, "Failed to verify project.");
-  }
+  return res.status(410).json({ message: "Project verification now requires the on-chain MetaMask workflow. Use the blockchain verification prepare and submitted endpoints." });
 });
 
 app.put("/api/projects/:id/issue", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => {
-  try {
-    const id = Number(req.params.id);
-    const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
-    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
-    if (!project) return res.status(404).json({ message: "Project not found." });
-    if (project.status !== "Verified") return res.status(400).json({ message: "Only verified projects can issue carbon credits." });
-    const credits = validPositiveNumber(req.body.credits ?? project.carbonReduction);
-    if (!credits) return res.status(400).json({ message: "Enter a valid credit quantity greater than zero." });
-    db.prepare("UPDATE projects SET status = 'Issued', issuedCredits = ? WHERE id = ?").run(credits, id);
-    res.json(db.prepare("SELECT * FROM projects WHERE id = ?").get(id));
-  } catch (error) {
-    return errorResponse(res, error, "Failed to issue carbon credits.");
-  }
+  return res.status(410).json({ message: "Credit issuance now requires the on-chain MetaMask workflow. Use the blockchain issuance prepare and submitted endpoints." });
 });
 
 app.put("/api/projects/:id/tokenize", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => {
@@ -985,6 +1322,14 @@ app.delete("/api/projects/:id", requireAuth, (req, res) => {
       : getOwnedProject(id, req.user.id);
     if (!project) return res.status(404).json({ message: "Project not found." });
     if (project.status === "Cancelled") return res.status(409).json({ message: "This project has already been cancelled." });
+    const pendingChainAction = db.prepare("SELECT id FROM blockchain_project_lifecycle_intents WHERE projectId=? AND status='SUBMITTED' LIMIT 1").get(id)
+      || db.prepare("SELECT id FROM blockchain_transactions WHERE projectId=? AND operation IN ('PROJECT_REGISTRATION','PROJECT_VERIFICATION','CREDIT_ISSUANCE') AND status='SUBMITTED' LIMIT 1").get(id);
+    if (pendingChainAction) return res.status(409).json({ message: "This project has a blockchain transaction awaiting confirmation or reconciliation. Reconcile it before cancellation." });
+    const hasConfirmedRegistration = project.blockchainRegistrationStatus === "CONFIRMED"
+      || Boolean(db.prepare("SELECT id FROM blockchain_transactions WHERE projectId=? AND operation='PROJECT_REGISTRATION' AND status='CONFIRMED' LIMIT 1").get(id));
+    if (hasConfirmedRegistration || project.blockchainVerificationStatus === "CONFIRMED" || project.blockchainIssuanceStatus === "CONFIRMED") {
+      return res.status(409).json({ message: "This project has a confirmed on-chain record or issued tokens. On-chain deactivation and token-holder reconciliation must be implemented before the project can be deleted or cancelled safely." });
+    }
 
     if (!isAdmin) {
       const history = db.prepare(`
@@ -1115,11 +1460,11 @@ function getLegacyDemoReferences(userId){return {
  owned_projects:db.prepare("SELECT COUNT(*) AS count FROM projects WHERE ownerId=?").get(userId).count,
  cancelled_projects:db.prepare("SELECT COUNT(*) AS count FROM projects WHERE cancelledBy=?").get(userId).count
 };}
-app.get("/api/master-admin/database/legacy-demo",requireAuth,requireRole("master_admin"),(req,res)=>{
+app.get("/api/master-admin/database/legacy-demo",requireAuth,requireMasterAdminRoot,(req,res)=>{
  const account=getLegacyDemoBuyer();if(!account)return res.json({account:null,references:null});
  res.json({account,references:getLegacyDemoReferences(account.id)});
 });
-app.delete("/api/master-admin/database/legacy-demo",requireAuth,requireRole("master_admin"),async(req,res)=>{
+app.delete("/api/master-admin/database/legacy-demo",requireAuth,requireMasterAdminRoot,async(req,res)=>{
  try{
   if(String(req.body.confirmation||"")!=="REMOVE DEMO BUYER")return res.status(400).json({message:"Confirmation phrase does not match."});
   const account=getLegacyDemoBuyer();if(!account)return res.status(404).json({message:"Legacy Demo Buyer account was not found."});
@@ -1147,10 +1492,10 @@ app.delete("/api/master-admin/database/legacy-demo",requireAuth,requireRole("mas
  }catch(error){console.error(error);return errorResponse(res,error,"Could not remove the legacy demo account. Changes were rolled back.");}
 });
 
-app.get("/api/master-admin/database/overview",requireAuth,requireRole("master_admin"),(req,res)=>{try{const tables=["users","projects","carbon_credits","portfolio","trades","retirement_requests","retirements","notifications","oracle_assessments","project_admin_audit","project_cancellation_audit","credit_price_history","sessions","data_reset_audit"];const counts=countResetTables(tables);const backups=fs.existsSync(DATABASE_BACKUP_DIR)?fs.readdirSync(DATABASE_BACKUP_DIR).filter(n=>/^carbonchain-.*\.db$/.test(n)).sort().reverse().slice(0,20):[];res.json({counts,categories:Object.entries(RESET_CATEGORIES).map(([key,value])=>({key,label:value.label,description:value.description})),backups});}catch(error){return errorResponse(res,error,"Failed to read database overview.");}});
-app.post("/api/master-admin/database/preview",requireAuth,requireRole("master_admin"),(req,res)=>{try{const selected=Array.isArray(req.body.categories)?req.body.categories:[];if(!selected.length)return res.status(400).json({message:"Select at least one data category."});const counts=countResetTables(expandResetCategories(selected));res.json({selected,counts,totalRows:Object.values(counts).reduce((sum,value)=>sum+Number(value||0),0)});}catch(error){res.status(400).json({message:error.message});}});
-app.post("/api/master-admin/database/cleanup",requireAuth,requireRole("master_admin"),async(req,res)=>{try{const selected=Array.isArray(req.body.categories)?req.body.categories:[];if(!selected.length)return res.status(400).json({message:"Select at least one data category."});if(String(req.body.confirmation||"")!=="DELETE SELECTED DATA")return res.status(400).json({message:"Confirmation phrase does not match."});const tables=expandResetCategories(selected);fs.mkdirSync(DATABASE_BACKUP_DIR,{recursive:true});const backupFile="carbonchain-"+new Date().toISOString().replace(/[:.]/g,"-")+".db";await db.backup(path.join(DATABASE_BACKUP_DIR,backupFile));const result=db.transaction(()=>{const before=countResetTables(tables);const order=["sessions","retirement_requests","retirements","project_admin_audit","project_cancellation_audit","oracle_assessments","credit_price_history","notifications","trades","portfolio","carbon_credits","projects"];for(const table of order)if(tables.includes(table)){if(table==="sessions"&&selected.includes("otherAccounts"))db.prepare("DELETE FROM sessions WHERE userId<>?").run(req.user.id);else db.prepare('DELETE FROM "'+table+'"').run();}if(selected.includes("otherAccounts")){db.prepare("UPDATE projects SET ownerId=NULL, cancelledBy=NULL WHERE ownerId<>? OR ownerId IS NULL OR cancelledBy<>?").run(req.user.id,req.user.id);db.prepare("DELETE FROM users WHERE id<>? AND email IS NOT NULL").run(req.user.id);}const sequenceTables=tables.filter(name=>["trades","portfolio","retirement_requests","retirements","notifications","oracle_assessments","project_admin_audit","project_cancellation_audit","credit_price_history","carbon_credits","projects"].includes(name));if(sequenceTables.length)db.prepare("DELETE FROM sqlite_sequence WHERE name IN ("+sequenceTables.map(()=>"?").join(",")+")").run(...sequenceTables);const after=countResetTables(tables);db.prepare("INSERT INTO data_reset_audit (performedBy,mode,deletedCountsJson,backupFile) VALUES (?,?,?,?)").run(req.user.id,selected.join(","),JSON.stringify(before),backupFile);return{before,after};})();res.json({message:"Selected database data was cleared successfully. Application code and database structure were not changed.",backupFile,deletedCounts:result.before,remainingCounts:result.after});}catch(error){console.error("Database cleanup failed:",error);return errorResponse(res,error,"Database cleanup failed. The database transaction was rolled back.");}});
-app.get("/api/master-admin/database/backups/:name",requireAuth,requireRole("master_admin"),(req,res)=>{const name=path.basename(String(req.params.name||""));if(name!==req.params.name||!/^carbonchain-.*\.db$/.test(name))return res.status(400).json({message:"Invalid backup filename."});const backupPath=path.join(DATABASE_BACKUP_DIR,name);if(!fs.existsSync(backupPath))return res.status(404).json({message:"Backup not found."});res.download(backupPath,name);});
+app.get("/api/master-admin/database/overview",requireAuth,requireMasterAdminRoot,(req,res)=>{try{const tables=["users","projects","carbon_credits","portfolio","trades","retirement_requests","retirements","notifications","oracle_assessments","project_admin_audit","project_cancellation_audit","credit_price_history","sessions","data_reset_audit","blockchain_transactions","blockchain_role_delegations","blockchain_governance_audit","master_admin_guard","wallet_accounts","wallet_link_challenges","wallet_governance_audit","master_admin_wallet_guard"];const counts=countResetTables(tables);const backups=fs.existsSync(DATABASE_BACKUP_DIR)?fs.readdirSync(DATABASE_BACKUP_DIR).filter(n=>/^carbonchain-.*\.db$/.test(n)).sort().reverse().slice(0,20):[];res.json({counts,categories:Object.entries(RESET_CATEGORIES).map(([key,value])=>({key,label:value.label,description:value.description})),backups});}catch(error){return errorResponse(res,error,"Failed to read database overview.");}});
+app.post("/api/master-admin/database/preview",requireAuth,requireMasterAdminRoot,(req,res)=>{try{const selected=Array.isArray(req.body.categories)?req.body.categories:[];if(!selected.length)return res.status(400).json({message:"Select at least one data category."});const counts=countResetTables(expandResetCategories(selected));res.json({selected,counts,totalRows:Object.values(counts).reduce((sum,value)=>sum+Number(value||0),0)});}catch(error){res.status(400).json({message:error.message});}});
+app.post("/api/master-admin/database/cleanup",requireAuth,requireMasterAdminRoot,async(req,res)=>{try{const selected=Array.isArray(req.body.categories)?req.body.categories:[];if(!selected.length)return res.status(400).json({message:"Select at least one data category."});if(String(req.body.confirmation||"")!=="DELETE SELECTED DATA")return res.status(400).json({message:"Confirmation phrase does not match."});const tables=expandResetCategories(selected);fs.mkdirSync(DATABASE_BACKUP_DIR,{recursive:true});const backupFile="carbonchain-"+new Date().toISOString().replace(/[:.]/g,"-")+".db";await db.backup(path.join(DATABASE_BACKUP_DIR,backupFile));const result=db.transaction(()=>{const before=countResetTables(tables);const order=["sessions","retirement_requests","retirements","project_admin_audit","project_cancellation_audit","oracle_assessments","credit_price_history","notifications","trades","portfolio","carbon_credits","projects"];for(const table of order)if(tables.includes(table)){if(table==="sessions"&&selected.includes("otherAccounts"))db.prepare("DELETE FROM sessions WHERE userId<>?").run(req.user.id);else db.prepare('DELETE FROM "'+table+'"').run();}if(selected.includes("otherAccounts")){db.prepare("UPDATE projects SET ownerId=NULL, cancelledBy=NULL WHERE ownerId<>? OR ownerId IS NULL OR cancelledBy<>?").run(req.user.id,req.user.id);db.prepare("DELETE FROM users WHERE id<>? AND email IS NOT NULL").run(req.user.id);}const sequenceTables=tables.filter(name=>["trades","portfolio","retirement_requests","retirements","notifications","oracle_assessments","project_admin_audit","project_cancellation_audit","credit_price_history","carbon_credits","projects"].includes(name));if(sequenceTables.length)db.prepare("DELETE FROM sqlite_sequence WHERE name IN ("+sequenceTables.map(()=>"?").join(",")+")").run(...sequenceTables);const after=countResetTables(tables);db.prepare("INSERT INTO data_reset_audit (performedBy,mode,deletedCountsJson,backupFile) VALUES (?,?,?,?)").run(req.user.id,selected.join(","),JSON.stringify(before),backupFile);return{before,after};})();res.json({message:"Selected database data was cleared successfully. Application code and database structure were not changed.",backupFile,deletedCounts:result.before,remainingCounts:result.after});}catch(error){console.error("Database cleanup failed:",error);return errorResponse(res,error,"Database cleanup failed. The database transaction was rolled back.");}});
+app.get("/api/master-admin/database/backups/:name",requireAuth,requireMasterAdminRoot,(req,res)=>{const name=path.basename(String(req.params.name||""));if(name!==req.params.name||!/^carbonchain-.*\.db$/.test(name))return res.status(400).json({message:"Invalid backup filename."});const backupPath=path.join(DATABASE_BACKUP_DIR,name);if(!fs.existsSync(backupPath))return res.status(404).json({message:"Backup not found."});res.download(backupPath,name);});
 
 // ======================================================
 // START SERVER
