@@ -1,6 +1,7 @@
 const path = require("node:path");
 const Database = require("better-sqlite3");
 const chain = require("./blockchain");
+const operationJournal = require("./blockchain-operation-journal");
 
 const CHUNK_SIZE = 1000;
 const ZERO = "0x0000000000000000000000000000000000000000";
@@ -10,6 +11,7 @@ function ensureSchema(db) {
     "CREATE TABLE IF NOT EXISTS blockchain_indexer_blocks (chainId INTEGER NOT NULL, contractAddress TEXT NOT NULL, blockNumber INTEGER NOT NULL, blockHash TEXT NOT NULL, PRIMARY KEY(chainId,contractAddress,blockNumber));" +
     "CREATE TABLE IF NOT EXISTS blockchain_indexer_events (id INTEGER PRIMARY KEY AUTOINCREMENT, eventKey TEXT NOT NULL UNIQUE, chainId INTEGER NOT NULL, contractAddress TEXT NOT NULL, blockNumber INTEGER NOT NULL, blockHash TEXT NOT NULL, txHash TEXT NOT NULL, logIndex INTEGER NOT NULL, itemIndex INTEGER NOT NULL, eventName TEXT NOT NULL, tokenId TEXT NOT NULL, fromAddress TEXT NOT NULL, toAddress TEXT NOT NULL, amount TEXT NOT NULL, status TEXT NOT NULL, fromUserId INTEGER, toUserId INTEGER, createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);" +
     "CREATE INDEX IF NOT EXISTS idx_blockchain_indexer_events_block ON blockchain_indexer_events(chainId,contractAddress,blockNumber,logIndex);");
+  operationJournal.ensureSchema(db);
 }
 
 function adjust(db, userId, tokenId, delta) {
