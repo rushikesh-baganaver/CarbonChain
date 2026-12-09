@@ -61,7 +61,7 @@ jobs:
       - name: Install backend dependencies
         run: npm install --prefix server
       - name: Check backend JavaScript syntax
-        run: node --check server/server.js && node --check server/blockchain.js && node --check server/blockchain-routes.js && node --check server/blockchain-operation-journal.js && npm test --prefix server
+        run: node --check server/server.js && node --check server/blockchain.js && node --check server/blockchain-routes.js && node --check server/blockchain-operation-journal.js && node --check server/blockchain-operation-recovery.js && npm test --prefix server
       - name: Install frontend dependencies
         run: npm ci --prefix client
       - name: Build frontend
