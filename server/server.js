@@ -6,6 +6,7 @@ const fs = require("fs");
 const path = require("path");
 const blockchain = require("./blockchain");
 const { mountBlockchainRoutes } = require("./blockchain-routes");
+const { mountBlockchainRecoveryAdminRoutes } = require("./blockchain-recovery-admin-routes");
 require("dotenv").config();
 
 const app = express();
@@ -1191,6 +1192,7 @@ app.get("/api/master-admin/database/backups/:name",requireAuth,requireRole("mast
 // ======================================================
 
 mountBlockchainRoutes(app, db, requireAuth, requireRole);
+mountBlockchainRecoveryAdminRoutes(app, db, requireAuth, requireRole, blockchain);
 
 app.listen(PORT, () => {
   console.log(`CarbonChain API running at http://localhost:${PORT}`);
