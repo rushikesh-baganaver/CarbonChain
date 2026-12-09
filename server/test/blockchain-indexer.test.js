@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const Database = require("better-sqlite3");
 const indexer = require("../blockchain-indexer");
+const operationJournal = require("../blockchain-operation-journal");
 
 function fixture() {
   const db = new Database(":memory:");
@@ -9,9 +10,13 @@ function fixture() {
     CREATE TABLE portfolio(id INTEGER PRIMARY KEY AUTOINCREMENT,userId INTEGER,tokenId TEXT,creditsOwned REAL,totalSpent REAL);
     CREATE TABLE blockchain_wallets(userId INTEGER,address TEXT);
     CREATE TABLE carbon_credits(tokenId TEXT,onchainTokenId TEXT,chainId INTEGER,contractAddress TEXT);
-    CREATE TABLE blockchain_operations(id INTEGER PRIMARY KEY,txHash TEXT,status TEXT,errorMessage TEXT);
+    CREATE TABLE blockchain_operations(
+      id INTEGER PRIMARY KEY,operationType TEXT,txHash TEXT,status TEXT,errorMessage TEXT,
+      chainId INTEGER,blockNumber INTEGER,logIndex INTEGER,updatedAt TEXT
+    );
   `);
   indexer.ensureSchema(db);
+  operationJournal.ensureSchema(db);
   db.prepare("INSERT INTO blockchain_wallets(userId,address) VALUES(1,?),(2,?)")
     .run("0x0000000000000000000000000000000000000001","0x0000000000000000000000000000000000000002");
   db.prepare("INSERT INTO carbon_credits(tokenId,onchainTokenId,chainId,contractAddress) VALUES('CC-1','7',31337,?)")
@@ -116,5 +121,49 @@ test("managed transaction matching is case-insensitive and remains quarantined",
   assert.equal(indexer.applyTransfer(db,ctx,retry),"APP_MANAGED");
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM blockchain_indexer_events WHERE status='APP_MANAGED'").get().n,2);
   assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE userId=1 AND tokenId='CC-1'").get().creditsOwned,20);
+  db.close();
+});
+
+test("reorg quarantines a confirmed non-transfer operation using journal receipt coordinates", () => {
+  const db=fixture();
+  const address="0x0000000000000000000000000000000000000009";
+  const txHash="0x"+"d1".repeat(32);
+  const result=db.prepare(`
+    INSERT INTO blockchain_operations(operationType,txHash,status,chainId,blockNumber,logIndex,updatedAt)
+    VALUES('PROJECT_VERIFICATION',?,'CONFIRMED',31337,20,4,CURRENT_TIMESTAMP)
+  `).run(txHash);
+  const operation=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(result.lastInsertRowid);
+  operationJournal.recordEffect(db,operation,{
+    phase:"CONFIRMATION",tableName:"blockchain_operations",rowKey:{id:operation.id},
+    fields:{status:true,txHash:true,chainId:true,blockNumber:true,logIndex:true,updatedAt:true},
+    before:{status:"SUBMITTED",txHash,chainId:31337,blockNumber:null,logIndex:null,updatedAt:operation.updatedAt},
+    after:operation
+  });
+  operationJournal.setReceiptMetadata(db,operation.id,{
+    chainId:31337,contractAddress:address,txHash,blockNumber:20,logIndex:4
+  },"APPLIED");
+
+  assert.throws(() => indexer.rollback(db,31337,address,19), /quarantined for manual reconciliation/);
+  assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=?").get(operation.id).status,"REORG_REVIEW_REQUIRED");
+  assert.deepEqual(
+    db.prepare("SELECT operationId,operationType,txHash,blockNumber,status FROM blockchain_reorg_incidents").get(),
+    {operationId:operation.id,operationType:"PROJECT_VERIFICATION",txHash,blockNumber:20,status:"REVIEW_REQUIRED"}
+  );
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM blockchain_indexer_events").get().n,0);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM blockchain_indexer_blocks").get().n,0);
+  db.close();
+});
+
+test("reorg conservatively quarantines legacy confirmed operations without journal headers", () => {
+  const db=fixture();
+  const address="0x0000000000000000000000000000000000000009";
+  const txHash="0x"+"d2".repeat(32);
+  const result=db.prepare(`
+    INSERT INTO blockchain_operations(operationType,txHash,status,chainId,blockNumber,logIndex,updatedAt)
+    VALUES('PROJECT_REGISTRATION',?,'CONFIRMED',31337,21,2,CURRENT_TIMESTAMP)
+  `).run(txHash);
+  assert.throws(() => indexer.rollback(db,31337,address,19), /quarantined for manual reconciliation/);
+  assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=?").get(result.lastInsertRowid).status,"REORG_REVIEW_REQUIRED");
+  assert.equal(db.prepare("SELECT operationType FROM blockchain_reorg_incidents WHERE txHash=?").get(txHash).operationType,"PROJECT_REGISTRATION");
   db.close();
 });
