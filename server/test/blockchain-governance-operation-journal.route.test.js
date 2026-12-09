@@ -159,7 +159,7 @@ for (const scenario of scenarios) {
     const body = await response.json();
     assert.equal(body.transaction.operationType, scenario.type);
     const effects = db.prepare(`
-      SELECT e.phase,e.tableName,e.effectKind,j.chainId,j.contractAddress
+      SELECT e.phase,e.tableName,e.effectKind,e.dependencyGroup,j.chainId,j.contractAddress
       FROM blockchain_operation_effect_rows e
       JOIN blockchain_operation_journals j ON j.id=e.journalId
     `).all();
@@ -172,6 +172,9 @@ for (const scenario of scenarios) {
       assert.equal(effects[0].chainId, 31337);
       assert.equal(effects[0].contractAddress, CONTRACT);
     }
+    if (scenario.type === "ROLE_UPDATE") assert.equal(effects[0].dependencyGroup, "ROLE:" + OPERATOR.toLowerCase() + ":MARKET_OPERATOR_ROLE");
+    if (scenario.type === "PLATFORM_CONTROL") assert.equal(effects[0].dependencyGroup, "PLATFORM_CONTROL");
+    if (scenario.type === "APPROVAL") assert.equal(effects[0].dependencyGroup, "APPROVAL:" + HOLDER.toLowerCase() + ":" + OPERATOR.toLowerCase());
     const operation = db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(body.transaction.operationId);
     assert.equal(operation.operationType, scenario.type);
     assert.equal(operation.status, "PENDING");
