@@ -64,12 +64,25 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
     }
     return null;
   };
-  const journalOperationIntent = (operation, metadata = {}) => operationJournal.recordEffect(db, operation, {
-    phase: "INTENT", tableName: "blockchain_operations", rowKey: { id: operation.id },
-    fields: { status: true, txHash: true, chainId: true, updatedAt: true },
-    before: null, after: operation, effectKind: "INSERT",
-    dependencyGroup: operationDependencyGroup(operation), metadata
-  });
+  const journalOperationIntent = (operation, metadata = {}) => {
+    const payload = payloadFor(operation);
+    const groups = [operationDependencyGroup(operation)];
+    if (operation.operationType === "MARKET_TRANSFER" && payload.delegated) {
+      groups.push("ROLE:" + operation.walletAddress.toLowerCase() + ":MARKET_OPERATOR_ROLE");
+      groups.push("APPROVAL:" + payload.sellerAddress.toLowerCase() + ":" + operation.walletAddress.toLowerCase());
+    }
+    if (operation.operationType === "RETIREMENT" && payload.delegated) {
+      groups.push("ROLE:" + operation.walletAddress.toLowerCase() + ":RETIREMENT_OPERATOR_ROLE");
+      groups.push("APPROVAL:" + payload.holderAddress.toLowerCase() + ":" + operation.walletAddress.toLowerCase());
+    }
+    for (const dependencyGroup of new Set(groups.filter(Boolean))) {
+      operationJournal.recordEffect(db, operation, {
+        phase: "INTENT", tableName: "blockchain_operations", rowKey: { id: operation.id },
+        fields: { status: true, txHash: true, chainId: true, updatedAt: true },
+        before: null, after: operation, effectKind: "INSERT", dependencyGroup, metadata
+      });
+    }
+  };
   const envelope = (op,data) => ({operationId:op.id,operationType:op.operationType,chainId:chain.config().chainId,from:op.walletAddress,to:chain.config().contractAddress,data,value:"0x0"});
   const positiveInteger = (v,label) => { const n=Number(v); if(!Number.isSafeInteger(n)||n<=0)throw new Error(label+" must be a positive whole number of credits."); return n; };
   const event = (receipt,name,predicate) => receipt.events.find(e=>e.name===name&&predicate(e.args));
