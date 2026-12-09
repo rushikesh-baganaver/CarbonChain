@@ -303,6 +303,9 @@ function buildReorgRecoveryPlan(db, options = {}) {
     mode: "PLAN_ONLY",
     safeToPlan: true,
     writesPerformed: false,
+    automaticApplyEnabled: false,
+    canonicalityProofRequired: true,
+    ancestorBlock,
     chainId,
     contractAddress,
     operationOrder: headers.map(header => ({
@@ -313,6 +316,7 @@ function buildReorgRecoveryPlan(db, options = {}) {
       logIndex: Number(header.logIndex)
     })),
     effectCount: steps.length,
+    preservedAuditEffectCount: steps.filter(step => step.action === "PRESERVE_AUDIT_ROW").length,
     steps
   };
 }
