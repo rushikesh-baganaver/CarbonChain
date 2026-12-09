@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { validateOperationIds, digest, assertRootMasterAdmin } = require("../blockchain-recovery-admin-routes");
+const { validateOperationIds, digest, approvalMessage, assertRootMasterAdmin } = require("../blockchain-recovery-admin-routes");
 
 test("recovery approval accepts only unique bounded positive operation IDs", () => {
   assert.deepEqual(validateOperationIds([1, "2", 3]), [1, 2, 3]);
@@ -24,4 +24,16 @@ test("recovery approval requires the immutable Master Admin root wallet", () => 
   };
   assert.ok(assertRootMasterAdmin(db, 7, { masterAdmin: "0x2222222222222222222222222222222222222222" }));
   assert.throws(() => assertRootMasterAdmin(db, 7, { masterAdmin: "0x3333333333333333333333333333333333333333" }), /immutable contract Master Admin/);
+});
+
+test("root-wallet approval message binds the exact recovery plan and operation set", () => {
+  const message = approvalMessage({
+    id: "approval-1", planDigest: "abc123", chainId: 31337,
+    contractAddress: "0x2222222222222222222222222222222222222222",
+    ancestorBlock: 100, operationIds: [4, 8]
+  });
+  assert.match(message, /Approval ID: approval-1/);
+  assert.match(message, /Plan SHA-256: abc123/);
+  assert.match(message, /Operation IDs: 4,8/);
+  assert.equal(message.split("\\n").length, 8);
 });
