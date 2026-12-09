@@ -57,11 +57,11 @@ This branch implements lifecycle journal capture for project registration, proje
 - Added stable cross-operation dependency groups to operation intents and business effects: project, token, per-holder portfolio, price history, trade, retirement request, role, platform control and holder/operator approval. The recovery planner can now identify later confirmed operations that depend on the same logical asset or governance state.
 - Added a legacy-schema migration integration test that mounts the blockchain routes against an isolated in-memory legacy database, verifies existing project/credit/request/trade records are preserved, checks required additive columns and foreign keys, and repeats the migration to verify idempotency.
 - Added a read-only reorganisation recovery planner:
-  - Validates operation IDs, chain identity, common-ancestor boundary, operation/header receipt-coordinate agreement, supported journal schema, contiguous effect sequences, allowlisted tables/columns, before/after image shape and SHA-256 hashes.
+  - Validates operation IDs, chain identity, common-ancestor boundary, operation/header receipt-coordinate agreement, supported journal schema, complete intent/submission/confirmation lifecycle coverage, contiguous effect sequences, allowlisted tables/columns, complete DELETE before-images and SHA-256 hashes.
   - Simulates effects in reverse canonical order and compares current database rows with each recorded after-image before proposing restoration.
-  - Detects later confirmed operations sharing dependency groups and rejects unsafe plans.
+  - Detects later confirmed operations sharing dependency groups, later legacy operations without journals, missing dependency coverage and incomplete receipt coordinates; unsafe plans are rejected.
   - Preserves operation, notification, price-history, trade and retirement audit rows in the plan rather than proposing blind deletion.
-  - The planner is explicitly `PLAN_ONLY`; it performs no database writes and is not connected to automatic recovery.
+  - Requires external canonicality proof and is explicitly `PLAN_ONLY` with automatic apply disabled; it performs no database writes and is not connected to automatic recovery.
 - Hardened indexer reorganisation quarantine to include all confirmed CarbonChain operations on the affected chain above the common ancestor, including operations without ERC-1155 transfer logs and legacy operations without journal headers. The indexer preserves its cursor and block/event history when any managed operation requires review.
 - Added recovery-planner tests for clean reverse ordering, dependent-operation conflicts, later-operation conflicts, tampered journal hashes, missing journals and common-ancestor boundaries.
 - Added indexer tests proving non-transfer and legacy confirmed operations are quarantined even when no transfer event was indexed.
