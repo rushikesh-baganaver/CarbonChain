@@ -14,6 +14,18 @@ function stable(value) {
 function digest(value) {
   return crypto.createHash("sha256").update(stable(value)).digest("hex");
 }
+function approvalMessage({ id, planDigest, chainId, contractAddress, ancestorBlock, operationIds }) {
+  return [
+    "CarbonChain Master Admin reorganisation recovery approval",
+    "Approval ID: " + id,
+    "Plan SHA-256: " + planDigest,
+    "Chain ID: " + chainId,
+    "Contract: " + contractAddress,
+    "Common ancestor block: " + ancestorBlock,
+    "Operation IDs: " + operationIds.join(","),
+    "This signature authorizes only the exact previewed database recovery. It does not submit a blockchain transaction."
+  ].join("\\n");
+}
 function validateOperationIds(value) {
   if (!Array.isArray(value) || value.length === 0 || value.length > 100) {
     throw new Error("Provide between 1 and 100 operation IDs.");
@@ -71,6 +83,10 @@ function mountBlockchainRecoveryAdminRoutes(app, db, requireAuth, requireRole, c
         const planDigest = digest(plan);
         const id = crypto.randomUUID();
         const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+        const signedMessage = approvalMessage({
+          id, planDigest, chainId: ready.chainId, contractAddress: ready.cfg.contractAddress,
+          ancestorBlock, operationIds
+        });
         db.prepare(`INSERT INTO blockchain_recovery_approvals
           (id,approvedBy,chainId,contractAddress,ancestorBlock,operationIdsJson,planDigest,planJson,expiresAt)
           VALUES(?,?,?,?,?,?,?,?,?)`).run(
@@ -84,7 +100,7 @@ function mountBlockchainRecoveryAdminRoutes(app, db, requireAuth, requireRole, c
           ancestorBlock, operationOrder: plan.operationOrder,
           effectCount: plan.effectCount,
           preservedAuditEffectCount: plan.preservedAuditEffectCount,
-          confirmationPhrase: "REVERSE " + operationIds.length + " OPERATIONS",
+          confirmationPhrase: "REVERSE " + operationIds.length + " OPERATIONS",\n          approvalMessage: signedMessage,
           warning: "Preview only. Execution requires this Master Admin approval, a fresh canonical orphan proof for every transaction, and an unchanged recovery plan."
         });
       } catch (error) {
@@ -109,6 +125,15 @@ function mountBlockchainRecoveryAdminRoutes(app, db, requireAuth, requireRole, c
         const expectedPhrase = "REVERSE " + operationIds.length + " OPERATIONS";
         if (String(req.body.confirmation || "") !== expectedPhrase) {
           return res.status(400).json({ message: "Confirmation phrase does not match the exact operation count." });
+        }
+        const signedMessage = approvalMessage({
+          id: approval.id, planDigest: approval.planDigest, chainId: approval.chainId,
+          contractAddress: approval.contractAddress, ancestorBlock: approval.ancestorBlock,
+          operationIds
+        });
+        const signer = chain.verifyWalletMessage(signedMessage, String(req.body.rootSignature || ""));
+        if (!signer || signer.toLowerCase() !== ready.masterAdmin.toLowerCase()) {
+          return res.status(403).json({ message: "A fresh signature from the immutable Master Admin root wallet is required." });
         }
         if (Number(approval.chainId) !== Number(ready.chainId) ||
             approval.contractAddress.toLowerCase() !== ready.cfg.contractAddress.toLowerCase()) {
@@ -149,4 +174,4 @@ function mountBlockchainRecoveryAdminRoutes(app, db, requireAuth, requireRole, c
     });
 }
 
-module.exports = { mountBlockchainRecoveryAdminRoutes, validateOperationIds, digest, assertRootMasterAdmin };
+module.exports = { mountBlockchainRecoveryAdminRoutes, validateOperationIds, digest, approvalMessage, assertRootMasterAdmin };
