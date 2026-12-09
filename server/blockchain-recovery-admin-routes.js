@@ -24,7 +24,7 @@ function approvalMessage({ id, planDigest, chainId, contractAddress, ancestorBlo
     "Common ancestor block: " + ancestorBlock,
     "Operation IDs: " + operationIds.join(","),
     "This signature authorizes only the exact previewed database recovery. It does not submit a blockchain transaction."
-  ].join("\\n");
+  ].join("\n");
 }
 function validateOperationIds(value) {
   if (!Array.isArray(value) || value.length === 0 || value.length > 100) {
