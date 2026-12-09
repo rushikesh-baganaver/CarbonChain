@@ -2,27 +2,33 @@
 
 ## Scope
 
-This branch implements the first infrastructure slice of the Stage 3 reorganisation-safety work. It does not enable automatic reorg reversal. The indexer remains fail-closed for app-managed operations.
+This branch implements the journal infrastructure and the first two operation lifecycle integrations for Stage 3 reorganisation-safety work. It does not enable automatic reorg reversal. The indexer remains fail-closed for app-managed operations.
 
 ## Implemented
 
 - Added `blockchain_operation_journals`, a versioned journal header keyed uniquely to a blockchain operation.
 - Added `blockchain_operation_effect_rows`, storing ordered, typed, phase-specific before/after images, field masks, hashes, and dependency groups.
-- Added a strict initial table/column allowlist. Journal payloads are data and are not used to construct SQL identifiers.
+- Added a strict table/column allowlist. Journal payloads are data and are not used to construct SQL identifiers.
 - Added journal helper tests for versioning, row images, allowlist rejection, receipt-coordinate recording, and transaction rollback.
-- Added Express route-level tests for registration intent, submission, successful confirmation, and reverted receipt handling using an injected chain adapter and in-memory SQLite database. The tests also cover mismatched calldata, mismatched receipt hash, unauthorized transaction sender, missing registration event, and injected journal-write failures during intent, confirmation, and reverted-receipt processing.
 - Retained the database-level lifecycle integration test for intent, submission, confirmation, and transaction rollback.
-- Integrated journal capture for the `PROJECT_REGISTRATION` lifecycle:
+- Integrated journal capture for `PROJECT_REGISTRATION`:
   - Intent preparation: operation creation and project pending fields are written with the intent effect in one SQLite transaction.
   - Submission: operation submission metadata is journaled atomically.
   - Successful confirmation: project registration fields, operation confirmation metadata, and journal receipt coordinates are written atomically.
   - Reverted receipt: failure-derived operation and project registration state are journaled atomically.
-- Added the Stage 3 branch to the CI push trigger and included syntax checking for the journal module. The workflow already runs the complete backend `npm test` suite.
+- Integrated journal capture for `PROJECT_VERIFICATION`:
+  - Intent preparation: operation creation and project verification state/hash changes are captured in one SQLite transaction.
+  - Submission: operation submission metadata is journaled atomically.
+  - Successful confirmation: project verification state, verification metadata, operation confirmation fields, and receipt coordinates are journaled atomically.
+  - Reverted receipt: failure-derived operation and project verification changes are journaled atomically.
+- Added Express route-level tests for registration and verification lifecycles, including intent, submission, successful confirmation, reverted receipt handling, and injected journal-write failures/rollback. Registration route tests additionally cover mismatched calldata, mismatched receipt hash, unauthorized transaction sender, and missing registration event.
+- Added a lifecycle dependency map covering the remaining operation types and identifying recovery hazards/dependency groups.
+- Added the Stage 3 branch to the CI push trigger and included backend syntax checking and the complete backend test suite in application checks.
 
 ## Deliberate limits
 
 - No automatic rollback or replay is enabled.
-- No marketplace, issuance, retirement, role, approval, or platform-control business effects are journaled yet.
+- Issuance-cap, role-update, platform-control, approval, issuance, marketplace-transfer, and retirement business effects are not yet journaled.
 - Other operation types retain their existing behavior. Their reorg handling remains quarantine/manual review.
 - The current journal helper is an initial schema and capture primitive, not yet a general-purpose safe restore engine.
 - The uploaded alternate marketplace and retirement contracts have not been imported or deployed.
@@ -30,11 +36,20 @@ This branch implements the first infrastructure slice of the Stage 3 reorganisat
 
 ## Required next work
 
-1. Execute the expanded route-level tests and resolve any failures; then verify the schema migration against an isolated copy of the existing SQLite database.
-2. Extend journal capture operation-by-operation only after mapping each complete lifecycle and dependency set.
-3. Implement compare-before-restore and dependency-aware recovery only after those operation types have complete tests.
-4. Review the uploaded marketplace and retirement designs separately, preserving the immutable Master Admin authority model.
+1. Verify the migration against a separately copied version of the user's existing Windows SQLite database. Never run experimental migration work against the original database.
+2. Implement `ISSUANCE_CAP` journal capture after inspecting its actual route, schema, authorization, transaction and receipt lifecycle. Preserve Master Admin-only governance.
+3. Extend coverage to role update, platform control, and approval, then issuance.
+4. Implement marketplace transfer and retirement journaling only after dependency-aware, compare-before-restore conflict handling is designed and tested.
+5. Implement safe recovery/replay only after the relevant operation types have complete lifecycle coverage and conflict tests.
+6. Review the uploaded marketplace and retirement designs separately, preserving the immutable Master Admin authority model.
 
 ## Verification status
 
-The helper tests, database-level integration test, and expanded Express route-level tests are committed to the isolated branch. GitHub Actions run #376 (`48362122951`) for commit `8f1e6aeef34e6f026ab66f5a1fe8b12fef6c7f10` completed successfully: `application-checks`, `blockchain-contract-tests`, and `python-oracle-tests` all passed. The application job completed backend JavaScript syntax checking, frontend dependency installation, and frontend build. This verifies the CI workflow, but does not establish that the user's existing Windows SQLite database has been migrated. The migration test currently uses an isolated in-memory legacy-schema fixture; a copy of the real database still needs a separate local migration check. Do not treat this work as production-ready or as permission to enable blockchain.
+GitHub Actions run #376 (`48362122951`) for commit `8f1e6aeef34e6f026ab66f5a1fe8b12fef6c7f10` completed successfully.
+
+GitHub Actions run #381 (`48362977723`) for commit `41161154351179b09a961bc2697ec47241390906` also completed successfully. All three jobs passed:
+- `application-checks`: backend dependency installation, backend JavaScript syntax check, frontend dependency installation, frontend build, and the configured backend test command.
+- `python-oracle-tests`: Oracle unit tests.
+- `blockchain-contract-tests`: blockchain dependency installation, Solidity compilation, and contract governance/lifecycle tests.
+
+This confirms the configured CI checks passed for the recorded commit. It does not establish that the user's existing Windows SQLite database has been migrated or that the system is production-ready. The migration test uses an isolated in-memory legacy-schema fixture; a separately copied real database still needs a local migration check. Do not treat this work as permission to enable blockchain, deploy, or change governance.
