@@ -10,7 +10,8 @@ This branch implements the first infrastructure slice of the Stage 3 reorganisat
 - Added `blockchain_operation_effect_rows`, storing ordered, typed, phase-specific before/after images, field masks, hashes, and dependency groups.
 - Added a strict initial table/column allowlist. Journal payloads are data and are not used to construct SQL identifiers.
 - Added journal helper tests for versioning, row images, allowlist rejection, receipt-coordinate recording, and transaction rollback.
-- Added a database-level lifecycle integration test that exercises the registration journal's intent, submission, and confirmation phases against an in-memory SQLite schema. It also checks atomic rollback when a confirmation write fails. This test exercises the journal/database contract; it does not invoke the Express route or mock a real chain receipt.
+- Added Express route-level tests for registration intent, submission, successful confirmation, and reverted receipt handling using an injected chain adapter and in-memory SQLite database. The tests also cover mismatched calldata, mismatched receipt hash, unauthorized transaction sender, missing registration event, and injected journal-write failures during intent, confirmation, and reverted-receipt processing.
+- Retained the database-level lifecycle integration test for intent, submission, confirmation, and transaction rollback.
 - Integrated journal capture for the `PROJECT_REGISTRATION` lifecycle:
   - Intent preparation: operation creation and project pending fields are written with the intent effect in one SQLite transaction.
   - Submission: operation submission metadata is journaled atomically.
@@ -29,12 +30,11 @@ This branch implements the first infrastructure slice of the Stage 3 reorganisat
 
 ## Required next work
 
-1. Add Express route-level tests for registration intent, submission, successful receipt, and reverted receipt, including authorization and injected database failures.
-2. Verify the schema migration against an isolated copy of the existing SQLite database.
-3. Extend journal capture operation-by-operation only after mapping each complete lifecycle and dependency set.
-4. Implement compare-before-restore and dependency-aware recovery only after those operation types have complete tests.
-5. Review the uploaded marketplace and retirement designs separately, preserving the immutable Master Admin authority model.
+1. Execute the expanded route-level tests and resolve any failures; then verify the schema migration against an isolated copy of the existing SQLite database.
+2. Extend journal capture operation-by-operation only after mapping each complete lifecycle and dependency set.
+3. Implement compare-before-restore and dependency-aware recovery only after those operation types have complete tests.
+4. Review the uploaded marketplace and retirement designs separately, preserving the immutable Master Admin authority model.
 
 ## Verification status
 
-The new database-level integration test and helper tests are committed to the isolated branch. GitHub Actions did not return a workflow run for the latest push when checked, so a successful CI run has not been observed. The tests have not been executed locally in this environment. Do not treat this work as production-ready or as permission to enable blockchain.
+The helper tests, database-level integration test, and expanded Express route-level tests are committed to the isolated branch. The last observed CI run (for an earlier commit) failed at JavaScript parsing because the wallet-fixture line contained a literal escaped newline. That syntax defect was corrected in a subsequent commit. No workflow run has been returned for the corrected commits, and the expanded route tests have not been executed locally in this environment. Treat the new tests as unverified until CI or a local run completes. Do not treat this work as production-ready or as permission to enable blockchain.
