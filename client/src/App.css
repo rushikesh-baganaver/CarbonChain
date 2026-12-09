@@ -242,3 +242,36 @@ main > h2 { text-align: center; margin-bottom: 18px; }
   .database-preview ul,.database-result ul { columns:1; }
   .database-category { padding:11px; }
 }
+
+
+/* Blockchain and wallet governance panel */
+.section-card { margin: 22px 0; padding: 22px; border: 1px solid var(--border-color, #d8dfdc); border-radius: 12px; background: var(--card-background, #fff); }
+.section-card hr { margin: 22px 0; border: 0; border-top: 1px solid var(--border-color, #d8dfdc); }
+.section-card code { overflow-wrap: anywhere; font-size: .88em; }
+.section-card .muted { color: #64716c; font-size: .92rem; line-height: 1.55; }
+.section-card .warning { padding: 12px 14px; border-radius: 8px; background: #fff1d9; color: #80530d; }
+.action-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
+.action-row .secondary { background: #687a73; }
+.table-wrap { width: 100%; overflow-x: auto; margin: 14px 0; }
+.table-wrap table { width: 100%; border-collapse: collapse; }
+.table-wrap th,.table-wrap td { padding: 10px; border-bottom: 1px solid var(--border-color, #d8dfdc); text-align: left; vertical-align: top; }
+.role-control { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 0; border-bottom: 1px dashed #d8dfdc; }
+.role-control span { min-width: 145px; font-size: .84rem; }
+.role-control strong { font-size: .8rem; color: #4b6558; }
+
+
+.approval-box { margin: 18px 0; padding: 16px; border: 1px solid var(--border-color, #d8dfdc); border-radius: 10px; background: rgba(42,112,82,.045); }
+.approval-box input { display: block; width: min(100%, 520px); margin: 10px 0; padding: 10px 12px; border: 1px solid #cbd7d0; border-radius: 7px; }
+.section-card { margin: 22px 0; padding: 22px; border: 1px solid var(--border-color, #d8dfdc); border-radius: 12px; background: var(--card-background, #fff); }
+.section-card hr { margin: 22px 0; border: 0; border-top: 1px solid var(--border-color, #d8dfdc); }
+.section-card code { overflow-wrap: anywhere; font-size: .88em; }
+.section-card .muted { color: #64716c; font-size: .92rem; line-height: 1.55; }
+.section-card .warning { padding: 12px 14px; border-radius: 8px; background: #fff1d9; color: #80530d; }
+.action-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
+.action-row .secondary { background: #687a73; }
+.table-wrap { width: 100%; overflow-x: auto; margin: 14px 0; }
+.table-wrap table { width: 100%; border-collapse: collapse; }
+.table-wrap th,.table-wrap td { padding: 10px; border-bottom: 1px solid var(--border-color, #d8dfdc); text-align: left; vertical-align: top; }
+.role-control { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 0; border-bottom: 1px dashed #d8dfdc; }
+.role-control span { min-width: 145px; font-size: .84rem; }
+.role-control strong { font-size: .8rem; color: #4b6558; }

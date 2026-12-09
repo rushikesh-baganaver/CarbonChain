@@ -54,6 +54,12 @@ function App() {
   const [legacyDemoAccount, setLegacyDemoAccount] = useState(null);
   const [legacyDemoReferences, setLegacyDemoReferences] = useState(null);
   const [legacyDemoLoading, setLegacyDemoLoading] = useState(false);
+  const [blockchainStatus, setBlockchainStatus] = useState(null);
+  const [blockchainOperations, setBlockchainOperations] = useState([]);
+  const [blockchainRoles, setBlockchainRoles] = useState([]);
+  const [blockchainBusy, setBlockchainBusy] = useState(false);
+  const [approvalOperatorAddress, setApprovalOperatorAddress] = useState("");
+  const [delegatedTransfer, setDelegatedTransfer] = useState({ tokenId: "", buyerId: "", credits: "" });
 
   const [showForm, setShowForm] = useState(false);
   const [showMarketplace, setShowMarketplace] = useState(true);
@@ -366,6 +372,163 @@ function App() {
       alert(error.message);
     }
   };
+  const executeDelegatedMarketTransfer = async () => {
+    try {
+      setBlockchainBusy(true);
+      const response = await apiFetch(API_URL + "/blockchain/marketplace/delegated-transfer-intents", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tokenId: delegatedTransfer.tokenId, buyerId: Number(delegatedTransfer.buyerId), credits: Number(delegatedTransfer.credits) }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Could not prepare delegated market transfer.");
+      const { txHash } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
+      setDelegatedTransfer({ tokenId: "", buyerId: "", credits: "" });
+      await Promise.all([fetchBlockchain(), refreshData()]);
+      alert("Delegated ERC-1155 transfer confirmed. " + txHash);
+    } catch (error) { alert(error.message); }
+    finally { setBlockchainBusy(false); }
+  };
+
+  const fetchBlockchain = async () => {
+    try {
+      const response = await apiFetch(API_URL + "/blockchain/status");
+      const status = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(status.message || "Unable to load blockchain status.");
+      setBlockchainStatus(status);
+      const opsResponse = await apiFetch(API_URL + "/blockchain/operations");
+      const ops = await opsResponse.json().catch(() => ({}));
+      if (opsResponse.ok) setBlockchainOperations(ops.operations || []);
+      if (currentUser?.role === "master_admin") {
+        const roleResponse = await apiFetch(API_URL + "/master-admin/blockchain/roles");
+        const roleData = await roleResponse.json().catch(() => ({}));
+        if (roleResponse.ok) setBlockchainRoles(roleData.roles || []);
+      }
+    } catch (error) { console.error("Blockchain status:", error); }
+  };
+
+  const connectBlockchainWallet = async () => {
+    if (!window.ethereum) return alert("No browser wallet detected. Install or enable MetaMask.");
+    try {
+      setBlockchainBusy(true);
+      const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+      const address = accounts?.[0];
+      if (!address) throw new Error("No wallet account selected.");
+      const response = await apiFetch(API_URL + "/blockchain/wallet/challenge", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address }),
+      });
+      const challenge = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(challenge.message || "Could not create wallet challenge.");
+      const bytes = new TextEncoder().encode(challenge.message);
+      const message = "0x" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+      const signature = await window.ethereum.request({ method: "personal_sign", params: [message, address] });
+      const verify = await apiFetch(API_URL + "/blockchain/wallet/verify", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challengeId: challenge.challengeId, signature }),
+      });
+      const result = await verify.json().catch(() => ({}));
+      if (!verify.ok) throw new Error(result.message || "Wallet verification failed.");
+      await fetchBlockchain();
+      alert("Wallet linked: " + result.wallet.address);
+    } catch (error) { alert(error.message || "Wallet connection cancelled."); }
+    finally { setBlockchainBusy(false); }
+  };
+
+  const submitBlockchainTransaction = async (transaction) => {
+    if (!window.ethereum) throw new Error("A browser wallet is required.");
+    const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+    if (!accounts?.[0] || accounts[0].toLowerCase() !== transaction.from.toLowerCase()) throw new Error("Select the linked wallet " + transaction.from + " in MetaMask.");
+    const chainId = Number(BigInt(await window.ethereum.request({ method: "eth_chainId" })));
+    if (chainId !== Number(transaction.chainId)) throw new Error("Switch MetaMask to chain ID " + transaction.chainId + " before signing.");
+    return window.ethereum.request({ method: "eth_sendTransaction", params: [{
+      from: transaction.from, to: transaction.to, data: transaction.data, value: transaction.value || "0x0",
+    }] });
+  };
+
+  const sendAndConfirmBlockchainOperation = async (operationId, transaction, existingHash = null) => {
+    let txHash = existingHash;
+    if (!txHash) {
+      txHash = await submitBlockchainTransaction(transaction);
+      const submittedResponse = await apiFetch(API_URL + "/blockchain/operations/" + operationId + "/submitted", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
+      });
+      const submitted = await submittedResponse.json().catch(() => ({}));
+      if (!submittedResponse.ok) throw new Error(submitted.message || "Could not record the submitted transaction hash. Keep this hash: " + txHash);
+    }
+    let receipt = null;
+    for (let attempt = 0; attempt < 90; attempt += 1) {
+      receipt = await window.ethereum.request({ method: "eth_getTransactionReceipt", params: [txHash] });
+      if (receipt) break;
+      await new Promise(resolve => window.setTimeout(resolve, 2000));
+    }
+    if (!receipt) throw new Error("Transaction is still pending. Its hash has been saved as operation #" + operationId + ": " + txHash + ". Refresh the Blockchain page and retry confirmation later.");
+    const response = await apiFetch(API_URL + "/blockchain/operations/" + operationId + "/confirm", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ txHash }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.message || "Transaction mined but reconciliation is pending. Hash: " + txHash);
+    return { txHash, result };
+  };
+
+  const executeBlockchainOperation = async (id) => {
+    try {
+      setBlockchainBusy(true);
+      const detailResponse = await apiFetch(API_URL + "/blockchain/operations/" + id);
+      const detail = await detailResponse.json().catch(() => ({}));
+      if (!detailResponse.ok || !detail.operation?.transaction) throw new Error(detail.message || "Transaction details unavailable.");
+      const { txHash, result } = await sendAndConfirmBlockchainOperation(id, detail.operation.transaction, detail.operation.txHash || null);
+      await Promise.all([fetchBlockchain(), refreshData()]);
+      alert(result.message + "\\n" + txHash);
+    } catch (error) { alert(error.message); }
+    finally { setBlockchainBusy(false); }
+  };
+
+  const changeBlockchainRole = async (targetUserId, role, enabled) => {
+    if (!window.confirm((enabled ? "Grant " : "Revoke ") + role + "?")) return;
+    try {
+      setBlockchainBusy(true);
+      const response = await apiFetch(API_URL + "/master-admin/blockchain/role-intents", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetUserId, role, enabled }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Could not prepare role change.");
+      const { txHash, result } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
+      await fetchBlockchain();
+      alert((enabled ? "Permission delegated. " : "Permission revoked. ") + txHash);
+    } catch (error) { alert(error.message); }
+    finally { setBlockchainBusy(false); }
+  };
+
+  const setBlockchainPause = async (action) => {
+    if (!window.confirm(action === "pause" ? "Pause contract transfers, issuance and retirement?" : "Unpause the contract?")) return;
+    try {
+      setBlockchainBusy(true);
+      const response = await apiFetch(API_URL + "/master-admin/blockchain/control-intents", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Could not prepare contract control.");
+      const { txHash, result } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
+      await fetchBlockchain(); alert(result.message);
+    } catch (error) { alert(error.message); }
+    finally { setBlockchainBusy(false); }
+  };
+
+  const approveBlockchainOperator = async (approved = true) => {
+    try {
+      setBlockchainBusy(true);
+      const response = await apiFetch(API_URL + "/blockchain/approval-intents", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operatorAddress: approvalOperatorAddress, approved }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Could not prepare operator approval.");
+      const { result } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
+      setApprovalOperatorAddress(""); await fetchBlockchain(); alert(approved ? "Operator approval confirmed." : "Operator approval revoked.");
+    } catch (error) { alert(error.message); }
+    finally { setBlockchainBusy(false); }
+  };
+
   useEffect(() => {
     const restoreSession = async () => {
       if (!localStorage.getItem("carbonchain_token")) { setLoading(false); return; }
@@ -383,6 +546,11 @@ function App() {
     };
     restoreSession();
   }, []);
+
+  useEffect(() => {
+    if (currentUser) fetchBlockchain();
+    else { setBlockchainStatus(null); setBlockchainOperations([]); setBlockchainRoles([]); }
+  }, [currentUser?.id, currentUser?.role]);
 
   useEffect(() => {
     if (currentUser?.role === "master_admin") fetchManagedUsers();
@@ -577,6 +745,33 @@ function App() {
     if (input === null) return;
     const pricePerCredit = Number(input);
     if (!Number.isFinite(pricePerCredit) || pricePerCredit <= 0) return alert("Enter a valid price greater than zero.");
+    if (blockchainStatus?.enabled) {
+      try {
+        setActionId("tokenize-" + project.id);
+        if (currentUser?.role === "master_admin") {
+          const capResponse = await apiFetch(API_URL + "/master-admin/blockchain/issuance-cap-intents", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId: project.id }),
+          });
+          const capData = await capResponse.json().catch(() => ({}));
+          if (capResponse.ok) {
+            await sendAndConfirmBlockchainOperation(capData.transaction.operationId, capData.transaction);
+          } else if (!String(capData.message || "").includes("already set")) {
+            throw new Error(capData.message || "Could not authorize the project's issuance cap.");
+          }
+        }
+        const response = await apiFetch(API_URL + "/blockchain/issuance-intents", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ projectId: project.id, pricePerCredit }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || "Could not prepare blockchain issuance.");
+        const { txHash } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
+        await Promise.all([refreshData(), fetchBlockchain()]);
+        alert("On-chain issuance confirmed. " + txHash);
+      } catch (error) { alert(error.message); }
+      finally { setActionId(null); }
+      return;
+    }
     await performAction(project.id, "tokenize", "Credits tokenized and listed at the admin-set price.", { pricePerCredit });
   };
 
@@ -704,35 +899,26 @@ function App() {
     try {
       setActionId(`buy-${tokenId}`);
 
-      const response = await apiFetch(
-        `${API_URL}/marketplace/buy`,
-        {
-          method: "POST",
-
-          headers: {
-            "Content-Type": "application/json",
-          },
-
-          body: JSON.stringify({
-              tokenId,
-            credits: quantity,
-          }),
-        }
-      );
-
-      const data = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(
-          data.message || "Failed to purchase credits"
-        );
+      if (blockchainStatus?.protectedRecords && !blockchainStatus?.enabled) throw new Error("Blockchain mode is disabled while chain-linked records remain. Re-enable the verified network configuration before trading.");
+      if (blockchainStatus?.enabled) {
+        const response = await apiFetch(API_URL + "/blockchain/marketplace/transfer-intents", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tokenId, credits: quantity }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || "Could not request an on-chain transfer.");
+        await fetchBlockchain();
+        alert("Transfer request created. The seller must open the Blockchain page and sign operation #" + data.transaction.operationId + ". Payment is not processed by this prototype.");
+        return;
       }
-
+      const response = await apiFetch(`${API_URL}/marketplace/buy`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tokenId, credits: quantity }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Failed to purchase credits");
       await refreshData();
-
-      alert(
-        `Purchase successful!\n\nCredits purchased: ${data.creditsPurchased} tCO₂e\nTotal amount: ₹${data.totalAmount}`
-      );
+      alert(`Purchase successful!\n\nCredits purchased: ${data.creditsPurchased} tCO₂e\nTotal amount: ₹${data.totalAmount}`);
     } catch (error) {
       console.error(error);
       alert(error.message);
@@ -758,6 +944,32 @@ function App() {
   };
 
   // =====================================================
+  const executeHolderRetirement = async (request) => {
+    try {
+      setActionId("retire-chain-" + request.id);
+      const response = await apiFetch(API_URL + "/blockchain/retirement-intents/" + request.id);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Could not prepare retirement.");
+      const { txHash } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
+      await Promise.all([refreshData(), fetchBlockchain()]);
+      alert("Retirement confirmed on-chain. " + txHash);
+    } catch (error) { alert(error.message); }
+    finally { setActionId(null); }
+  };
+
+  const executeDelegatedRetirement = async (request) => {
+    try {
+      setActionId("retire-delegated-" + request.id);
+      const response = await apiFetch(API_URL + "/blockchain/retirement-operator-intents/" + request.id, { method: "POST" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Could not prepare delegated retirement.");
+      const { txHash } = await sendAndConfirmBlockchainOperation(data.transaction.operationId, data.transaction);
+      await Promise.all([refreshData(), fetchBlockchain()]);
+      alert("Delegated retirement confirmed. " + txHash);
+    } catch (error) { alert(error.message); }
+    finally { setActionId(null); }
+  };
+
   // STATUS CLASS
   // =====================================================
 
@@ -865,7 +1077,9 @@ function App() {
             ["transactions", "Transactions"],
             ["retirement", "Retirements"],
             ["notifications", `Notifications${unreadNotifications ? ` (${unreadNotifications})` : ""}`],
+            ["blockchain", "Blockchain"],
             ...(isStaff ? [["cancellations", "Cancellation Log"]] : []),
+            ["blockchain", "Blockchain"],
             ...(isMasterAdmin ? [["accounts", "Accounts"]] : []),
           ].map(([page, label]) => (
             <button key={page} type="button" className={currentPage === page ? "active" : ""} onClick={() => setCurrentPage(page)}>{label}</button>
@@ -881,7 +1095,107 @@ function App() {
           notifications: "Notifications",
           cancellations: "Project Cancellation Log",
           accounts: "Account Management",
+          blockchain: "Blockchain & Wallet Governance",
+          blockchain: "Blockchain & Wallet Governance",
         })[currentPage]}</h2>
+
+        {currentPage === "blockchain" && (
+          <section className="section-card">
+            <div className="section-header">
+              <h2>Blockchain connection</h2>
+              <button type="button" onClick={fetchBlockchain} disabled={blockchainBusy}>Refresh status</button>
+            </div>
+            <p><strong>Status:</strong> {blockchainStatus?.message || "Checking blockchain configuration..."}</p>
+            <p><strong>Mode:</strong> {blockchainStatus?.enabled ? "Enabled" : "Disabled"} · <strong>Network:</strong> {blockchainStatus?.chainId || "Not configured"}</p>
+            {blockchainStatus?.contractAddress && <p><strong>Contract:</strong> <code>{blockchainStatus.contractAddress}</code></p>}
+            {blockchainStatus?.masterAdmin && <p><strong>Immutable Master Admin:</strong> <code>{blockchainStatus.masterAdmin}</code></p>}
+            <p><strong>Linked wallet:</strong> {blockchainStatus?.wallet?.address ? <code>{blockchainStatus.wallet.address}</code> : "No wallet linked"}</p>
+            <div className="action-row">
+              <button type="button" onClick={connectBlockchainWallet} disabled={blockchainBusy}>Connect / verify wallet</button>
+              {blockchainStatus?.wallet && <button type="button" className="secondary" onClick={async()=>{await apiFetch(API_URL+"/blockchain/wallet",{method:"DELETE"});await fetchBlockchain();}} disabled={blockchainBusy}>Unlink wallet</button>}
+            </div>
+            <p className="muted">Wallet signatures prove ownership. CarbonChain never asks for or stores your seed phrase or private key. A wallet transaction is only sent after MetaMask asks you to approve it.</p>
+            {blockchainStatus?.enabled && !blockchainStatus?.connected && <p className="warning">Blockchain mode is enabled, but the configured RPC or contract could not be verified. Do not submit transactions until this is resolved.</p>}
+            <hr />
+            <div className="section-header"><h3>Transactions awaiting your wallet</h3><button type="button" onClick={fetchBlockchain} disabled={blockchainBusy}>Refresh</button></div>
+            {blockchainOperations.length === 0 ? <p>No pending blockchain operations for this account.</p> : (
+              <div className="table-wrap"><table><thead><tr><th>Operation</th><th>ID</th><th>Wallet that must sign</th><th>Action</th></tr></thead><tbody>
+                {blockchainOperations.map(op=><tr key={op.id}><td>{op.operationType.replaceAll("_"," ")}</td><td>#{op.id}</td><td><code>{op.transaction?.from}</code></td><td><button type="button" onClick={()=>executeBlockchainOperation(op.id)} disabled={blockchainBusy || (!op.txHash && blockchainStatus?.wallet?.address?.toLowerCase() !== op.transaction?.from?.toLowerCase())}>{op.txHash ? "Confirm submitted" : blockchainStatus?.wallet?.address?.toLowerCase() === op.transaction?.from?.toLowerCase() ? "Review & sign" : "Waiting for signer"}</button></td></tr>)}
+              </tbody></table></div>
+            )}
+            {isMasterAdmin && (
+              <>
+                <hr />
+                <div className="section-header"><h3>Master Admin contract controls</h3></div>
+                <p>Only the immutable Master Admin wallet can delegate or revoke on-chain roles. Admins and Reviewers cannot change this authority.</p>
+                <div className="action-row">
+                  <button type="button" onClick={()=>setBlockchainPause("pause")} disabled={blockchainBusy || !blockchainStatus?.connected || blockchainStatus?.paused}>Emergency pause</button>
+                  <button type="button" onClick={()=>setBlockchainPause("unpause")} disabled={blockchainBusy || !blockchainStatus?.connected || !blockchainStatus?.paused}>Unpause</button>
+                </div>
+                <h3>Operational role delegation</h3>
+                {blockchainRoles.length === 0 ? <p>Connect the Master Admin root wallet and refresh to load verified wallet accounts.</p> : (
+                  <div className="table-wrap"><table><thead><tr><th>Account</th><th>Application role</th><th>Wallet</th><th>On-chain permissions</th></tr></thead><tbody>
+                    {blockchainRoles.map(account=><tr key={account.id}><td>{account.username}</td><td>{account.role}</td><td>{account.address ? <code>{account.address}</code> : "Not linked"}</td><td>{account.address ? ["ADMIN_ROLE","REVIEWER_ROLE","ISSUER_ROLE","MARKET_OPERATOR_ROLE","RETIREMENT_OPERATOR_ROLE"].map(role=><div key={role} className="role-control"><span>{role.replace("_ROLE","")}</span><button type="button" onClick={()=>changeBlockchainRole(account.id,role,!account.assigned?.[role])} disabled={blockchainBusy || account.role==="master_admin"}>{account.assigned?.[role] ? "Revoke" : "Grant"}</button><strong>{account.assigned?.[role] ? "Active" : "Off"}</strong></div>) : "Wallet verification required"}</td></tr>)}
+                  </tbody></table></div>
+                )}
+              </>
+            )}
+          </section>
+        )}
+
+        {currentPage === "blockchain" && (
+          <section className="section-card">
+            <div className="section-header"><h2>Blockchain connection</h2><button type="button" onClick={fetchBlockchain} disabled={blockchainBusy}>Refresh</button></div>
+            <p><strong>Status:</strong> {blockchainStatus?.message || "Checking configuration..."}</p>
+            <p><strong>Mode:</strong> {blockchainStatus?.enabled ? "Enabled" : "Disabled"} · <strong>Chain ID:</strong> {blockchainStatus?.chainId || "Not configured"}</p>
+            {blockchainStatus?.contractAddress && <p><strong>Contract:</strong> <code>{blockchainStatus.contractAddress}</code></p>}
+            {blockchainStatus?.masterAdmin && <p><strong>Immutable Master Admin:</strong> <code>{blockchainStatus.masterAdmin}</code></p>}
+            <p><strong>Verified wallet:</strong> {blockchainStatus?.wallet?.address ? <code>{blockchainStatus.wallet.address}</code> : "Not linked"}</p>
+            <div className="action-row">
+              <button type="button" onClick={connectBlockchainWallet} disabled={blockchainBusy}>Connect / verify wallet</button>
+              {blockchainStatus?.wallet && <button type="button" className="secondary" onClick={async()=>{await apiFetch(API_URL+"/blockchain/wallet",{method:"DELETE"});await fetchBlockchain();}} disabled={blockchainBusy}>Unlink wallet</button>}
+            </div>
+            <p className="muted">Wallet signatures prove ownership. CarbonChain never asks for or stores seed phrases or private keys. Every transaction is shown in MetaMask before it is sent.</p>
+            {blockchainStatus?.enabled && !blockchainStatus?.connected && <p className="warning">Blockchain mode is enabled but RPC or contract verification failed. Do not submit transactions until this is fixed.</p>}
+            {blockchainStatus?.protectedRecords && !blockchainStatus?.enabled && <p className="warning">Blockchain mode is disabled while chain-linked records still exist. Database-only actions that could alter those records are protected. Re-enable the verified chain configuration before continuing.</p>}
+            {blockchainStatus?.wallet && <div className="approval-box">
+              <h3>Approve a delegated operator</h3>
+              <p>Only approve an operator wallet you trust. This is separate from Master Admin role delegation and can be revoked by the holder.</p>
+              <input value={approvalOperatorAddress} onChange={event=>setApprovalOperatorAddress(event.target.value)} placeholder="Operator wallet address" />
+              <div className="action-row">
+                <button type="button" onClick={()=>approveBlockchainOperator(true)} disabled={blockchainBusy || !approvalOperatorAddress.trim()}>Approve operator in wallet</button>
+                <button type="button" className="secondary" onClick={()=>approveBlockchainOperator(false)} disabled={blockchainBusy || !approvalOperatorAddress.trim()}>Revoke operator approval</button>
+              </div>
+            </div>}
+            <hr />
+            <div className="section-header"><h3>Transactions awaiting your wallet</h3><button type="button" onClick={fetchBlockchain} disabled={blockchainBusy}>Refresh operations</button></div>
+            {blockchainOperations.length === 0 ? <p>No pending operations for this account.</p> : <div className="table-wrap"><table><thead><tr><th>Operation</th><th>ID</th><th>Signing wallet</th><th>Action</th></tr></thead><tbody>
+              {blockchainOperations.map(op=><tr key={op.id}><td>{op.operationType.replaceAll("_"," ")}</td><td>#{op.id}</td><td><code>{op.transaction?.from}</code></td><td><button type="button" onClick={()=>executeBlockchainOperation(op.id)} disabled={blockchainBusy}>Review & sign</button></td></tr>)}
+            </tbody></table></div>}
+            {isStaff && blockchainStatus?.enabled && (
+              <div className="approval-box">
+                <h3>Delegated marketplace transfer</h3>
+                <p>Requires MARKET_OPERATOR_ROLE and the seller's prior setApprovalForAll approval. The operator wallet signs the transfer; payment remains outside CarbonChain.</p>
+                <input value={delegatedTransfer.tokenId} onChange={event=>setDelegatedTransfer({...delegatedTransfer,tokenId:event.target.value})} placeholder="CarbonChain token ID (CC-...)" />
+                <input value={delegatedTransfer.buyerId} onChange={event=>setDelegatedTransfer({...delegatedTransfer,buyerId:event.target.value})} placeholder="Buyer account ID" inputMode="numeric" />
+                <input value={delegatedTransfer.credits} onChange={event=>setDelegatedTransfer({...delegatedTransfer,credits:event.target.value})} placeholder="Whole credits to transfer" inputMode="numeric" />
+                <button type="button" onClick={executeDelegatedMarketTransfer} disabled={blockchainBusy || !delegatedTransfer.tokenId || !delegatedTransfer.buyerId || !delegatedTransfer.credits}>Prepare & execute delegated transfer</button>
+              </div>
+            )}
+            {isMasterAdmin && <>
+              <hr /><div className="section-header"><h3>Master Admin contract controls</h3></div>
+              <p>Only the immutable Master Admin root wallet can delegate or revoke on-chain roles. Admins and Reviewers cannot alter this authority.</p>
+              <div className="action-row">
+                <button type="button" onClick={()=>setBlockchainPause("pause")} disabled={blockchainBusy || !blockchainStatus?.connected || blockchainStatus?.paused}>Emergency pause</button>
+                <button type="button" onClick={()=>setBlockchainPause("unpause")} disabled={blockchainBusy || !blockchainStatus?.connected || !blockchainStatus?.paused}>Unpause</button>
+              </div>
+              <h3>Delegate or revoke operational roles</h3>
+              {blockchainRoles.length===0 ? <p>Connect the Master Admin root wallet and refresh to load account wallets.</p> : <div className="table-wrap"><table><thead><tr><th>Account</th><th>App role</th><th>Wallet</th><th>On-chain roles</th></tr></thead><tbody>
+                {blockchainRoles.map(account=><tr key={account.id}><td>{account.username}</td><td>{account.role}</td><td>{account.address?<code>{account.address}</code>:"Not linked"}</td><td>{account.address?["ADMIN_ROLE","REVIEWER_ROLE","ISSUER_ROLE","MARKET_OPERATOR_ROLE","RETIREMENT_OPERATOR_ROLE"].map(role=><div className="role-control" key={role}><span>{role.replace("_ROLE","")}</span><button type="button" onClick={()=>changeBlockchainRole(account.id,role,!account.assigned?.[role])} disabled={blockchainBusy || (!["admin","reviewer","master_admin"].includes(account.role) && !account.assigned?.[role])}>{account.assigned?.[role]?"Revoke":"Grant"}</button><strong>{account.assigned?.[role]?"Active":"Off"}</strong></div>):"Wallet verification required"}</td></tr>)}
+              </tbody></table></div>}
+            </>}
+          </section>
+        )}
 
         {currentPage === "dashboard" && (
         <div className="stats">
@@ -1579,7 +1893,7 @@ function App() {
 
                       <div className="project-actions">
 
-                        <button className="tokenize-btn" disabled={actionId === "buy-" + item.tokenId} onClick={() => handleBuyCredits(item.tokenId,item.availableCredits)}>Buy Credits</button>
+                        <button className="tokenize-btn" disabled={actionId === "buy-" + item.tokenId} onClick={() => handleBuyCredits(item.tokenId,item.availableCredits)}>{blockchainStatus?.enabled ? "Request On-chain Transfer" : blockchainStatus?.protectedRecords ? "Blockchain unavailable" : "Buy Credits"}</button>
                         {isStaff && <button className="edit-btn" disabled={actionId === "price-" + item.tokenId} onClick={() => updateCreditPrice(item)}>Change Credit Price</button>}
                         {["admin", "master_admin"].includes(currentUser.role) && <button className="delete-btn" disabled={actionId === "delete-" + item.projectId} onClick={() => handleDelete({id:item.projectId,name:item.name})}>Delete / Cancel Project</button>}
 
@@ -1815,9 +2129,12 @@ function App() {
                     {request.reason && <p><strong>Reason:</strong> {request.reason}</p>}
                     {request.reviewNote && <p><strong>Admin note:</strong> {request.reviewNote}</p>}
                     {request.status === "Pending" && <div className="project-actions">
-                      <button className="verify-btn" onClick={() => reviewRetirementRequest(request,"approve")}>Approve & Retire</button>
+                      <button className="verify-btn" onClick={() => reviewRetirementRequest(request,"approve")}>{blockchainStatus?.enabled ? "Approve Request" : "Approve & Retire"}</button>
                       <button className="delete-btn" onClick={() => reviewRetirementRequest(request,"reject")}>Reject Request</button>
                     </div>}
+                    {blockchainStatus?.enabled && request.status === "Approved" && request.blockchainStatus === "AWAITING_HOLDER_TRANSACTION" && (
+                      <button type="button" onClick={() => executeDelegatedRetirement(request)} disabled={blockchainBusy}>Execute delegated burn (requires holder approval)</button>
+                    )}
                   </div></div>
                 ))}
               </div>
@@ -1834,6 +2151,9 @@ function App() {
                     <p><strong>Credits requested:</strong> {request.credits} tCO₂e</p>
                     <p><strong>Status:</strong> {request.status}</p>
                     {request.reviewNote && <p><strong>Admin note:</strong> {request.reviewNote}</p>}
+                    {blockchainStatus?.enabled && request.status === "Approved" && request.blockchainStatus === "AWAITING_HOLDER_TRANSACTION" && (
+                      <button type="button" onClick={() => executeHolderRetirement(request)} disabled={actionId === "retire-chain-" + request.id}>Sign on-chain retirement</button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -1983,15 +2303,10 @@ function App() {
                         </span>
 
                         <span>
-                          Total: ₹
-                          <strong>
-                            {Number(
-                              trade.totalAmount
-                            ).toLocaleString(
-                              "en-IN"
-                            )}
-                          </strong>
+                          {trade.paymentStatus === "NOT_SETTLED" ? "Paid:" : "Total:"} ₹
+                          <strong>{Number(trade.totalAmount || 0).toLocaleString("en-IN")}</strong>
                         </span>
+                        {trade.paymentStatus === "NOT_SETTLED" && <span>Indicative value: ₹{Number(trade.estimatedValue || 0).toLocaleString("en-IN")} · Payment not processed</span>}
 
                         <span>
                           {new Date(

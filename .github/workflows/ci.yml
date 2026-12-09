@@ -1,8 +1,9 @@
 name: CarbonChain CI
 
 on:
+  workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, feature/onchain-marketplace-retirement, feature/onchain-marketplace-retirement-final, feature/onchain-marketplace-retirement-qa]
   pull_request:
     branches: [main]
 
@@ -25,6 +26,25 @@ jobs:
         working-directory: oracle
         run: python -m unittest -v
 
+  blockchain-contract-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install blockchain dependencies
+        working-directory: blockchain
+        run: npm install
+      - name: Compile Solidity contracts
+        working-directory: blockchain
+        run: npm run compile
+      - name: Run contract governance and lifecycle tests
+        working-directory: blockchain
+        run: npm test
+
   application-checks:
     runs-on: ubuntu-latest
     steps:
@@ -33,15 +53,15 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: |
             server/package-lock.json
             client/package-lock.json
       - name: Install backend dependencies
-        run: npm ci --prefix server
+        run: npm install --prefix server
       - name: Check backend JavaScript syntax
-        run: node --check server/server.js
+        run: node --check server/server.js && node --check server/blockchain.js && node --check server/blockchain-routes.js && npm test --prefix server
       - name: Install frontend dependencies
         run: npm ci --prefix client
       - name: Build frontend

@@ -4,6 +4,8 @@ const Database = require("better-sqlite3");
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const blockchain = require("./blockchain");
+const { mountBlockchainRoutes } = require("./blockchain-routes");
 require("dotenv").config();
 
 const app = express();
@@ -359,6 +361,13 @@ function validPositiveNumber(value) {
   return Number.isFinite(number) && number > 0 ? number : null;
 }
 
+function hasOnchainRecords() {
+  const credits = db.prepare("SELECT COUNT(*) AS count FROM carbon_credits WHERE contractAddress IS NOT NULL").get().count;
+  const operations = db.prepare("SELECT COUNT(*) AS count FROM blockchain_operations WHERE status IN ('PENDING','SUBMITTED','CONFIRMED')").get().count;
+  return Number(credits) > 0 || Number(operations) > 0;
+}
+
+
 function errorResponse(res, error, message) {
   console.error(message, error);
   return res.status(500).json({ message });
@@ -688,6 +697,7 @@ app.put("/api/projects/:id/issue", requireAuth, requireRole("reviewer", "admin",
 
 app.put("/api/projects/:id/tokenize", requireAuth, requireRole("reviewer", "admin", "master_admin"), (req, res) => {
   try {
+    if (blockchain.config().enabled || hasOnchainRecords()) return res.status(409).json({ message: "Blockchain-linked records exist or blockchain mode is active. Use POST /api/blockchain/issuance-intents and confirm the mined transaction before credits are added to the database." });
     const id = Number(req.params.id);
     const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid project ID." });
@@ -734,6 +744,7 @@ app.get("/api/marketplace", (req, res) => {
 
 app.post("/api/marketplace/buy", requireAuth, (req, res) => {
   try {
+    if (blockchain.config().enabled || hasOnchainRecords()) return res.status(409).json({ message: "Database-only purchases are disabled while blockchain-linked records exist. Re-enable the verified chain configuration and use the wallet transfer workflow." });
     const user = req.user;
     const { tokenId } = req.body;
     const quantity = validPositiveNumber(req.body.credits);
@@ -746,6 +757,7 @@ app.post("/api/marketplace/buy", requireAuth, (req, res) => {
       WHERE c.tokenId = ?
     `).get(tokenId);
     if (!token) return res.status(404).json({ message: "Carbon token not found." });
+    if (token.contractAddress) return res.status(409).json({ message: "This credit batch is on-chain. Database-only purchases are disabled; use the wallet transfer workflow." });
     if (quantity > Number(token.availableCredits)) return res.status(400).json({ message: "Not enough credits available." });
 
     const sellerId = token.projectOwnerId || db.prepare("SELECT id FROM users WHERE role = 'master_admin' ORDER BY id LIMIT 1").get()?.id;
@@ -927,6 +939,14 @@ app.patch("/api/retirement-requests/:id/review", requireAuth, requireRole("revie
       db.prepare("UPDATE retirement_requests SET status='Rejected',reviewedBy=?,reviewNote=?,reviewedAt=CURRENT_TIMESTAMP WHERE id=? AND status='Pending'").run(req.user.id,note,id);
       return res.json({ message: "Retirement request rejected." });
     }
+    const linkedToken = db.prepare("SELECT contractAddress FROM carbon_credits WHERE tokenId=?").get(request.tokenId);
+    if (blockchain.config().enabled || linkedToken?.contractAddress) {
+      if (!linkedToken?.contractAddress) return res.status(409).json({ message: "Blockchain mode only supports retirement of credit batches that have a confirmed on-chain issuance." });
+      if (!blockchain.config().enabled || !blockchain.config().configured) return res.status(503).json({ message: "This retirement belongs to an on-chain credit batch. Enable and configure the verified blockchain connection before approving it." });
+      const updated = db.prepare("UPDATE retirement_requests SET status='Approved',blockchainStatus='AWAITING_HOLDER_TRANSACTION',reviewedBy=?,reviewNote=?,reviewedAt=CURRENT_TIMESTAMP WHERE id=? AND status='Pending'").run(req.user.id,note,id);
+      if (updated.changes !== 1) return res.status(409).json({ message: "This request has already been reviewed." });
+      return res.json({ message: "Retirement approved. The holder must submit the on-chain burn transaction; portfolio balances change only after receipt verification.", blockchainStatus: "AWAITING_HOLDER_TRANSACTION" });
+    }
     const holding = db.prepare("SELECT * FROM portfolio WHERE userId=? AND tokenId=?").get(request.userId,request.tokenId);
     if (!holding || Number(holding.creditsOwned)<Number(request.credits)) return res.status(409).json({ message: "Buyer no longer has enough credits to fulfil this request." });
     const retirementReference = "RET-" + request.userId + "-" + Date.now() + "-" + Math.random().toString(36).slice(2,8).toUpperCase();
@@ -985,6 +1005,11 @@ app.delete("/api/projects/:id", requireAuth, (req, res) => {
       : getOwnedProject(id, req.user.id);
     if (!project) return res.status(404).json({ message: "Project not found." });
     if (project.status === "Cancelled") return res.status(409).json({ message: "This project has already been cancelled." });
+    const projectHasOnchainState = db.prepare("SELECT COUNT(*) AS count FROM carbon_credits WHERE projectId=? AND contractAddress IS NOT NULL").get(id).count > 0 ||
+      db.prepare("SELECT COUNT(*) AS count FROM blockchain_operations WHERE projectId=? AND operationType='ISSUANCE' AND status IN ('PENDING','SUBMITTED','CONFIRMED')").get(id).count > 0;
+    if ((blockchain.config().enabled && Number(project.tokenizedCredits) > 0) || projectHasOnchainState) {
+      return res.status(409).json({ message: "This project has on-chain tokenized credits. Database-only cancellation is blocked because it cannot reverse wallet balances or burn tokens. A dedicated on-chain cancellation workflow is required." });
+    }
 
     if (!isAdmin) {
       const history = db.prepare(`
@@ -1096,7 +1121,7 @@ const RESET_CATEGORIES = {
   audit:{label:"Project audit logs",tables:["project_admin_audit","project_cancellation_audit"],description:"Clears project edit and cancellation audit history."},
   assessments:{label:"Oracle assessments",tables:["oracle_assessments"],description:"Clears preliminary evidence-screening results."},
   priceHistory:{label:"Credit price history",tables:["credit_price_history"],description:"Clears credit price-change history."},
-  otherAccounts:{label:"Other user accounts",tables:["sessions","retirement_requests","retirements","credit_price_history","project_admin_audit","project_cancellation_audit","notifications","trades","portfolio"],description:"Deletes all registered accounts except the current Master Admin, logs out other users and removes their personal activity. Projects and credits remain, with project ownership cleared."}
+  otherAccounts:{label:"Other user accounts",tables:["sessions","blockchain_wallet_challenges","blockchain_wallets","blockchain_operations","retirement_requests","retirements","credit_price_history","project_admin_audit","project_cancellation_audit","notifications","trades","portfolio"],description:"Deletes all registered accounts except the current Master Admin, logs out other users and removes their personal activity and linked wallet operations. Projects and credits remain, with project ownership cleared."}
 };
 function countResetTables(names){const out={};for(const name of [...new Set(names)])out[name]=db.prepare('SELECT COUNT(*) AS count FROM "'+name+'"').get().count;return out;}
 function expandResetCategories(selected){const names=new Set();for(const key of selected){if(!RESET_CATEGORIES[key])throw new Error("Unknown cleanup category: "+key);RESET_CATEGORIES[key].tables.forEach(name=>names.add(name));}return [...names];}
@@ -1104,6 +1129,9 @@ function expandResetCategories(selected){const names=new Set();for(const key of 
 function getLegacyDemoBuyer(){return db.prepare("SELECT id, username FROM users WHERE username='Demo Buyer' AND email IS NULL LIMIT 1").get()||null;}
 function getLegacyDemoReferences(userId){return {
  sessions:db.prepare("SELECT COUNT(*) AS count FROM sessions WHERE userId=?").get(userId).count,
+ blockchain_wallets:db.prepare("SELECT COUNT(*) AS count FROM blockchain_wallets WHERE userId=?").get(userId).count,
+ blockchain_wallet_challenges:db.prepare("SELECT COUNT(*) AS count FROM blockchain_wallet_challenges WHERE userId=?").get(userId).count,
+ blockchain_operations:db.prepare("SELECT COUNT(*) AS count FROM blockchain_operations WHERE requestedBy=?").get(userId).count,
  portfolio:db.prepare("SELECT COUNT(*) AS count FROM portfolio WHERE userId=?").get(userId).count,
  trades:db.prepare("SELECT COUNT(*) AS count FROM trades WHERE userId=?").get(userId).count,
  retirements:db.prepare("SELECT COUNT(*) AS count FROM retirements WHERE userId=?").get(userId).count,
@@ -1124,11 +1152,16 @@ app.delete("/api/master-admin/database/legacy-demo",requireAuth,requireRole("mas
   if(String(req.body.confirmation||"")!=="REMOVE DEMO BUYER")return res.status(400).json({message:"Confirmation phrase does not match."});
   const account=getLegacyDemoBuyer();if(!account)return res.status(404).json({message:"Legacy Demo Buyer account was not found."});
   if(account.id===req.user.id)return res.status(403).json({message:"The active Master Admin account cannot be removed."});
-  const refs=getLegacyDemoReferences(account.id);fs.mkdirSync(DATABASE_BACKUP_DIR,{recursive:true});
+  const refs=getLegacyDemoReferences(account.id);
+  if(blockchain.config().enabled||refs.blockchain_wallets>0||refs.blockchain_operations>0)return res.status(409).json({message:"Legacy Demo Buyer removal is blocked while blockchain mode is active or the account has wallet/chain-operation records."});
+  fs.mkdirSync(DATABASE_BACKUP_DIR,{recursive:true});
   const backupFile="carbonchain-before-demo-account-removal-"+new Date().toISOString().replace(/[:.]/g,"-")+".db";
   await db.backup(path.join(DATABASE_BACKUP_DIR,backupFile));
   db.transaction(()=>{
    db.prepare("DELETE FROM sessions WHERE userId=?").run(account.id);
+   db.prepare("DELETE FROM blockchain_wallet_challenges WHERE userId=?").run(account.id);
+   db.prepare("DELETE FROM blockchain_wallets WHERE userId=?").run(account.id);
+   db.prepare("DELETE FROM blockchain_operations WHERE requestedBy=?").run(account.id);
    db.prepare("DELETE FROM retirement_requests WHERE userId=?").run(account.id);
    db.prepare("DELETE FROM retirements WHERE userId=?").run(account.id);
    db.prepare("DELETE FROM project_admin_audit WHERE adminId=?").run(account.id);
@@ -1147,14 +1180,16 @@ app.delete("/api/master-admin/database/legacy-demo",requireAuth,requireRole("mas
  }catch(error){console.error(error);return errorResponse(res,error,"Could not remove the legacy demo account. Changes were rolled back.");}
 });
 
-app.get("/api/master-admin/database/overview",requireAuth,requireRole("master_admin"),(req,res)=>{try{const tables=["users","projects","carbon_credits","portfolio","trades","retirement_requests","retirements","notifications","oracle_assessments","project_admin_audit","project_cancellation_audit","credit_price_history","sessions","data_reset_audit"];const counts=countResetTables(tables);const backups=fs.existsSync(DATABASE_BACKUP_DIR)?fs.readdirSync(DATABASE_BACKUP_DIR).filter(n=>/^carbonchain-.*\.db$/.test(n)).sort().reverse().slice(0,20):[];res.json({counts,categories:Object.entries(RESET_CATEGORIES).map(([key,value])=>({key,label:value.label,description:value.description})),backups});}catch(error){return errorResponse(res,error,"Failed to read database overview.");}});
-app.post("/api/master-admin/database/preview",requireAuth,requireRole("master_admin"),(req,res)=>{try{const selected=Array.isArray(req.body.categories)?req.body.categories:[];if(!selected.length)return res.status(400).json({message:"Select at least one data category."});const counts=countResetTables(expandResetCategories(selected));res.json({selected,counts,totalRows:Object.values(counts).reduce((sum,value)=>sum+Number(value||0),0)});}catch(error){res.status(400).json({message:error.message});}});
-app.post("/api/master-admin/database/cleanup",requireAuth,requireRole("master_admin"),async(req,res)=>{try{const selected=Array.isArray(req.body.categories)?req.body.categories:[];if(!selected.length)return res.status(400).json({message:"Select at least one data category."});if(String(req.body.confirmation||"")!=="DELETE SELECTED DATA")return res.status(400).json({message:"Confirmation phrase does not match."});const tables=expandResetCategories(selected);fs.mkdirSync(DATABASE_BACKUP_DIR,{recursive:true});const backupFile="carbonchain-"+new Date().toISOString().replace(/[:.]/g,"-")+".db";await db.backup(path.join(DATABASE_BACKUP_DIR,backupFile));const result=db.transaction(()=>{const before=countResetTables(tables);const order=["sessions","retirement_requests","retirements","project_admin_audit","project_cancellation_audit","oracle_assessments","credit_price_history","notifications","trades","portfolio","carbon_credits","projects"];for(const table of order)if(tables.includes(table)){if(table==="sessions"&&selected.includes("otherAccounts"))db.prepare("DELETE FROM sessions WHERE userId<>?").run(req.user.id);else db.prepare('DELETE FROM "'+table+'"').run();}if(selected.includes("otherAccounts")){db.prepare("UPDATE projects SET ownerId=NULL, cancelledBy=NULL WHERE ownerId<>? OR ownerId IS NULL OR cancelledBy<>?").run(req.user.id,req.user.id);db.prepare("DELETE FROM users WHERE id<>? AND email IS NOT NULL").run(req.user.id);}const sequenceTables=tables.filter(name=>["trades","portfolio","retirement_requests","retirements","notifications","oracle_assessments","project_admin_audit","project_cancellation_audit","credit_price_history","carbon_credits","projects"].includes(name));if(sequenceTables.length)db.prepare("DELETE FROM sqlite_sequence WHERE name IN ("+sequenceTables.map(()=>"?").join(",")+")").run(...sequenceTables);const after=countResetTables(tables);db.prepare("INSERT INTO data_reset_audit (performedBy,mode,deletedCountsJson,backupFile) VALUES (?,?,?,?)").run(req.user.id,selected.join(","),JSON.stringify(before),backupFile);return{before,after};})();res.json({message:"Selected database data was cleared successfully. Application code and database structure were not changed.",backupFile,deletedCounts:result.before,remainingCounts:result.after});}catch(error){console.error("Database cleanup failed:",error);return errorResponse(res,error,"Database cleanup failed. The database transaction was rolled back.");}});
+app.get("/api/master-admin/database/overview",requireAuth,requireRole("master_admin"),(req,res)=>{try{const tables=["users","projects","carbon_credits","portfolio","trades","retirement_requests","retirements","notifications","oracle_assessments","project_admin_audit","project_cancellation_audit","credit_price_history","sessions","blockchain_wallet_challenges","blockchain_wallets","blockchain_operations","data_reset_audit"];const counts=countResetTables(tables);const backups=fs.existsSync(DATABASE_BACKUP_DIR)?fs.readdirSync(DATABASE_BACKUP_DIR).filter(n=>/^carbonchain-.*\.db$/.test(n)).sort().reverse().slice(0,20):[];res.json({counts,categories:Object.entries(RESET_CATEGORIES).map(([key,value])=>({key,label:value.label,description:value.description})),backups});}catch(error){return errorResponse(res,error,"Failed to read database overview.");}});
+app.post("/api/master-admin/database/preview",requireAuth,requireRole("master_admin"),(req,res)=>{try{const selected=Array.isArray(req.body.categories)?req.body.categories:[];if(!selected.length)return res.status(400).json({message:"Select at least one data category."});const protectedChainCategories=["projectData","trading","retirements","audit","otherAccounts"];if((blockchain.config().enabled||hasOnchainRecords())&&selected.some(key=>protectedChainCategories.includes(key)))return res.status(409).json({message:"Blockchain mode protects project, portfolio, retirement, audit and account linkage data. Disable blockchain mode only after a reviewed migration/archival plan before clearing these categories."});const counts=countResetTables(expandResetCategories(selected));res.json({selected,counts,totalRows:Object.values(counts).reduce((sum,value)=>sum+Number(value||0),0)});}catch(error){res.status(400).json({message:error.message});}});
+app.post("/api/master-admin/database/cleanup",requireAuth,requireRole("master_admin"),async(req,res)=>{try{const selected=Array.isArray(req.body.categories)?req.body.categories:[];if(!selected.length)return res.status(400).json({message:"Select at least one data category."});const protectedChainCategories=["projectData","trading","retirements","audit","otherAccounts"];if(blockchain.config().enabled&&selected.some(key=>protectedChainCategories.includes(key)))return res.status(409).json({message:"Blockchain mode protects project, portfolio, retirement, audit and account linkage data. Disable blockchain mode only after a reviewed migration/archival plan before clearing these categories."});if(String(req.body.confirmation||"")!=="DELETE SELECTED DATA")return res.status(400).json({message:"Confirmation phrase does not match."});const tables=expandResetCategories(selected);fs.mkdirSync(DATABASE_BACKUP_DIR,{recursive:true});const backupFile="carbonchain-"+new Date().toISOString().replace(/[:.]/g,"-")+".db";await db.backup(path.join(DATABASE_BACKUP_DIR,backupFile));const result=db.transaction(()=>{const before=countResetTables(tables);const order=["sessions","blockchain_wallet_challenges","blockchain_wallets","blockchain_operations","retirement_requests","retirements","project_admin_audit","project_cancellation_audit","oracle_assessments","credit_price_history","notifications","trades","portfolio","carbon_credits","projects"];for(const table of order)if(tables.includes(table)){if(selected.includes("otherAccounts")&&["sessions","blockchain_wallet_challenges","blockchain_wallets"].includes(table))db.prepare('DELETE FROM "'+table+'" WHERE userId<>?').run(req.user.id);else if(table==="blockchain_operations"&&selected.includes("otherAccounts"))db.prepare("DELETE FROM blockchain_operations WHERE requestedBy<>?").run(req.user.id);else db.prepare('DELETE FROM "'+table+'"').run();}if(selected.includes("otherAccounts")){db.prepare("UPDATE projects SET ownerId=NULL, cancelledBy=NULL WHERE ownerId<>? OR ownerId IS NULL OR cancelledBy<>?").run(req.user.id,req.user.id);db.prepare("DELETE FROM users WHERE id<>? AND email IS NOT NULL").run(req.user.id);}const sequenceTables=tables.filter(name=>["trades","portfolio","retirement_requests","retirements","notifications","blockchain_wallet_challenges","blockchain_wallets","blockchain_operations","oracle_assessments","project_admin_audit","project_cancellation_audit","credit_price_history","carbon_credits","projects"].includes(name));if(sequenceTables.length)db.prepare("DELETE FROM sqlite_sequence WHERE name IN ("+sequenceTables.map(()=>"?").join(",")+")").run(...sequenceTables);const after=countResetTables(tables);db.prepare("INSERT INTO data_reset_audit (performedBy,mode,deletedCountsJson,backupFile) VALUES (?,?,?,?)").run(req.user.id,selected.join(","),JSON.stringify(before),backupFile);return{before,after};})();res.json({message:"Selected database data was cleared successfully. Application code and database structure were not changed.",backupFile,deletedCounts:result.before,remainingCounts:result.after});}catch(error){console.error("Database cleanup failed:",error);return errorResponse(res,error,"Database cleanup failed. The database transaction was rolled back.");}});
 app.get("/api/master-admin/database/backups/:name",requireAuth,requireRole("master_admin"),(req,res)=>{const name=path.basename(String(req.params.name||""));if(name!==req.params.name||!/^carbonchain-.*\.db$/.test(name))return res.status(400).json({message:"Invalid backup filename."});const backupPath=path.join(DATABASE_BACKUP_DIR,name);if(!fs.existsSync(backupPath))return res.status(404).json({message:"Backup not found."});res.download(backupPath,name);});
 
 // ======================================================
 // START SERVER
 // ======================================================
+
+mountBlockchainRoutes(app, db, requireAuth, requireRole);
 
 app.listen(PORT, () => {
   console.log(`CarbonChain API running at http://localhost:${PORT}`);
