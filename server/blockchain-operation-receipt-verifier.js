@@ -29,6 +29,7 @@ async function classifyOperationReceipt(provider, operation, options = {}) {
   }
 
   const expectedChainId = safeNumber(options.chainId, "expected chain ID");
+  if (expectedChainId <= 0) throw new Error("Receipt verification requires a valid expected chain ID.");
   const ancestorBlock = safeNumber(options.ancestorBlock, "common ancestor block");
   const network = await provider.getNetwork();
   if (BigInt(network.chainId) !== BigInt(expectedChainId)) {
