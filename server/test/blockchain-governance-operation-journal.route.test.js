@@ -257,7 +257,8 @@ for (const scenario of scenarios) {
   });
 
   test(`${scenario.type} journal-write failure rolls back its intent`, async t => {
-    const { db, running } = await createIntent(scenario);
+    const db = fixture();
+    const running = await start(db, scenario, chainAdapter(scenario));
     await close(t, db, running);
     db.exec("CREATE TRIGGER reject_intent BEFORE INSERT ON blockchain_operation_effect_rows BEGIN SELECT RAISE(ABORT,'injected journal failure'); END;");
     const response = await post(running.base, scenario.path, scenario.body);
