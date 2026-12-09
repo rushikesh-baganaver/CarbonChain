@@ -689,17 +689,51 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
           if(!ev)throw new Error("Expected CreditsRetired event not found.");
           const request=db.prepare("SELECT * FROM retirement_requests WHERE id=?").get(p.requestId);
           if(!request||request.blockchainStatus!=="AWAITING_HOLDER_TRANSACTION")throw new Error("Retirement request is no longer awaiting an on-chain transaction.");
+          const dependency="RETIREMENT_REQUEST:"+request.id;
           const holding=db.prepare("SELECT * FROM portfolio WHERE userId=? AND tokenId=?").get(request.userId,request.tokenId);
           if(!holding||Number(holding.creditsOwned)<Number(request.credits))throw new Error("Portfolio balance is insufficient.");
           db.prepare("UPDATE portfolio SET creditsOwned=creditsOwned-? WHERE id=?").run(request.credits,holding.id);
-          db.prepare("DELETE FROM portfolio WHERE id=? AND creditsOwned<=0").run(holding.id);
-          db.prepare("INSERT INTO retirements (projectId,userId,tokenId,credits,amount,reason,retirementReference,retiredAt,onchainReference,txHash,chainId,blockNumber,logIndex,contractAddress) VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP,?,?,?,?,?,?)")
-            .run(request.projectId,request.userId,request.tokenId,request.credits,request.credits,request.reason,p.humanReference,p.onchainReference,txHash,verified.chainId,verified.receipt.blockNumber,ev.logIndex,verified.contractAddress);
+          const holdingAfterUpdate=db.prepare("SELECT * FROM portfolio WHERE id=?").get(holding.id);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:holding.id},
+            fields:{creditsOwned:true},before:holding,after:holdingAfterUpdate,dependencyGroup:dependency});
+          if(Number(holdingAfterUpdate.creditsOwned)<=0){
+            db.prepare("DELETE FROM portfolio WHERE id=? AND creditsOwned<=0").run(holding.id);
+            operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:holding.id},
+              fields:{id:true,userId:true,tokenId:true,creditsOwned:true,totalSpent:true},
+              before:holdingAfterUpdate,after:null,effectKind:"DELETE",dependencyGroup:dependency});
+          }
+          const retirementId=db.prepare("INSERT INTO retirements (projectId,userId,tokenId,credits,amount,reason,retirementReference,retiredAt,onchainReference,txHash,chainId,blockNumber,logIndex,contractAddress) VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP,?,?,?,?,?,?)")
+            .run(request.projectId,request.userId,request.tokenId,request.credits,request.credits,request.reason,p.humanReference,p.onchainReference,txHash,verified.chainId,verified.receipt.blockNumber,ev.logIndex,verified.contractAddress).lastInsertRowid;
+          const retirement=db.prepare("SELECT * FROM retirements WHERE id=?").get(retirementId);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"retirements",rowKey:{id:retirementId},
+            fields:{id:true,projectId:true,userId:true,tokenId:true,credits:true,amount:true,reason:true,retirementReference:true,
+              retiredAt:true,onchainReference:true,txHash:true,chainId:true,blockNumber:true,logIndex:true,contractAddress:true},
+            before:null,after:retirement,effectKind:"INSERT",dependencyGroup:dependency});
+          const projectBefore=db.prepare("SELECT * FROM projects WHERE id=?").get(request.projectId);
+          if(!projectBefore)throw new Error("Retirement project no longer exists.");
           db.prepare("UPDATE projects SET retiredCredits=retiredCredits+? WHERE id=?").run(request.credits,request.projectId);
-          db.prepare("UPDATE retirement_requests SET status='Completed',blockchainStatus='CONFIRMED',retirementTxHash=?,retirementChainId=?,retirementBlockNumber=? WHERE id=?").run(txHash,verified.chainId,verified.receipt.blockNumber,request.id);
           const totals=db.prepare("SELECT issuedCredits,retiredCredits FROM projects WHERE id=?").get(request.projectId);
-          if(Number(totals.issuedCredits)>0&&Number(totals.retiredCredits)>=Number(totals.issuedCredits))db.prepare("UPDATE projects SET status='Retired' WHERE id=?").run(request.projectId);
+          if(Number(totals.issuedCredits)>0&&Number(totals.retiredCredits)>=Number(totals.issuedCredits)){
+            db.prepare("UPDATE projects SET status='Retired' WHERE id=?").run(request.projectId);
+          }
+          const projectAfter=db.prepare("SELECT * FROM projects WHERE id=?").get(request.projectId);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"projects",rowKey:{id:request.projectId},
+            fields:{retiredCredits:true,status:true},before:projectBefore,after:projectAfter,dependencyGroup:"PROJECT:"+request.projectId});
+          const requestBefore=db.prepare("SELECT * FROM retirement_requests WHERE id=?").get(request.id);
+          db.prepare("UPDATE retirement_requests SET status='Completed',blockchainStatus='CONFIRMED',retirementTxHash=?,retirementChainId=?,retirementBlockNumber=? WHERE id=?")
+            .run(txHash,verified.chainId,verified.receipt.blockNumber,request.id);
+          const requestAfter=db.prepare("SELECT * FROM retirement_requests WHERE id=?").get(request.id);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"retirement_requests",rowKey:{id:request.id},
+            fields:{status:true,blockchainStatus:true,retirementTxHash:true,retirementChainId:true,retirementBlockNumber:true},
+            before:requestBefore,after:requestAfter,dependencyGroup:dependency});
+          const beforeOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
           updateOp(ev);
+          const afterOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"blockchain_operations",rowKey:{id:op.id},
+            fields:{status:true,txHash:true,chainId:true,blockNumber:true,logIndex:true,updatedAt:true},
+            before:beforeOp,after:afterOp,dependencyGroup:dependency});
+          operationJournal.setReceiptMetadata(db,op.id,{chainId:verified.chainId,contractAddress:verified.contractAddress,
+            txHash,blockNumber:verified.receipt.blockNumber,logIndex:ev.logIndex},"APPLIED");
         }else throw new Error("This operation type is not supported by the confirmation endpoint.");
       })();
       res.json({message:"Receipt verified and database reconciled.",txHash,chainId:verified.chainId,blockNumber:verified.receipt.blockNumber});
