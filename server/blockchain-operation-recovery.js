@@ -233,6 +233,9 @@ function buildReorgRecoveryPlan(db, options = {}) {
       "SELECT * FROM blockchain_operation_effect_rows WHERE journalId=? ORDER BY sequence DESC"
     ).all(header.id);
     if (!effects.length) throw new Error("Recovery plan rejected an operation with an empty effect journal.");
+    if (!effects.some(effect => typeof effect.dependencyGroup === "string" && effect.dependencyGroup.length > 0)) {
+      throw new Error("Recovery plan rejected an operation without dependency-group coverage.");
+    }
     const sequences = effects.map(effect => Number(effect.sequence)).sort((a, b) => a - b);
     if (sequences.some((sequence, index) => sequence !== index + 1)) {
       throw new Error("Recovery plan rejected a journal with missing or non-contiguous effect sequence numbers.");
@@ -241,10 +244,14 @@ function buildReorgRecoveryPlan(db, options = {}) {
     for (const effect of effects) {
       const { rowKey, fields, before, after } = validateEffect(effect);
       const tableColumns = db.prepare("PRAGMA table_info(\"" + effect.tableName + "\")").all();
-      const actualColumns = new Set(tableColumns.map(column => column.name));
+      const actualColumnNames = tableColumns.map(column => column.name);
+      const actualColumns = new Set(actualColumnNames);
       if (Object.keys(rowKey).some(field => !actualColumns.has(field)) ||
           fields.some(field => !actualColumns.has(field))) {
         throw new Error("Recovery plan rejected an effect whose database columns are missing.");
+      }
+      if (effect.effectKind === "DELETE" && actualColumnNames.some(field => !fields.includes(field))) {
+        throw new Error("Recovery plan rejected a DELETE effect without a complete before-image.");
       }
       const identity = rowIdentity(effect.tableName, rowKey);
       let current;
