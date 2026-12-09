@@ -54,6 +54,7 @@ This branch implements lifecycle journal capture for project registration, proje
   - Successful confirmation captures holder portfolio decrement and possible deletion, retirement ledger insertion, project retired-credit/status changes, retirement-request completion, operation confirmation and receipt coordinates in one SQLite transaction.
   - Added route-level tests for holder retirement reconciliation and injected confirmation-journal failure rollback.
 - Expanded the strict table/column allowlist to cover the marketplace and retirement business rows, including inserted/deleted rows and their before-images.
+- Added stable cross-operation dependency groups to operation intents and business effects: project, token, per-holder portfolio, price history, trade, retirement request, role, platform control and holder/operator approval. The recovery planner can now identify later confirmed operations that depend on the same logical asset or governance state.
 - Added a legacy-schema migration integration test that mounts the blockchain routes against an isolated in-memory legacy database, verifies existing project/credit/request/trade records are preserved, checks required additive columns and foreign keys, and repeats the migration to verify idempotency.
 - Added a read-only reorganisation recovery planner:
   - Validates operation IDs, chain identity, common-ancestor boundary, operation/header receipt-coordinate agreement, supported journal schema, contiguous effect sequences, allowlisted tables/columns, before/after image shape and SHA-256 hashes.
