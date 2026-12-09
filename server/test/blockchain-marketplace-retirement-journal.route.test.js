@@ -63,7 +63,10 @@ function chainAdapter(db, operationType, { success = true, eventPresent = true }
   return {
     config: () => ({ enabled: false, chainId: 31337, contractAddress: CONTRACT }),
     encodeTransfer: () => "0xtransfer",
+    encodeDelegatedTransfer: () => "0xdelegated-transfer",
     encodeRetirement: () => "0xretirement",
+    encodeDelegatedRetirement: () => "0xdelegated-retirement",
+    hasRole: async () => true,
     assertReady: async () => ({
       chainId: 31337,
       masterAdmin: MASTER,
@@ -74,7 +77,7 @@ function chainAdapter(db, operationType, { success = true, eventPresent = true }
           return { from: op.walletAddress, to: CONTRACT, data: JSON.parse(op.payloadJson).data };
         }
       },
-      contract: { balanceOf: async () => 100n }
+      contract: { balanceOf: async () => 100n, isApprovedForAll: async () => true }
     }),
     verifyTransactionReceipt: async () => {
       const op = db.prepare("SELECT * FROM blockchain_operations ORDER BY id DESC LIMIT 1").get();
@@ -233,4 +236,56 @@ test("retirement confirmation journal failure rolls back every local retirement 
   assert.equal(db.prepare("SELECT retiredCredits FROM projects WHERE id=7").get().retiredCredits, 20);
   assert.equal(db.prepare("SELECT status FROM retirement_requests WHERE id=5").get().status, "Approved");
   assert.equal(db.prepare("SELECT COUNT(*) n FROM blockchain_operation_effect_rows WHERE phase='CONFIRMATION'").get().n, 0);
+});
+
+test("delegated marketplace transfer journals the operation and all reconciliation effects without a holder notification", async t => {
+  const db = fixture();
+  const running = await start(db, 1, "master_admin", chainAdapter(db, "MARKET_TRANSFER"));
+  await cleanup(t, db, running);
+
+  const intent = await post(running.base, "/api/blockchain/marketplace/delegated-transfer-intents", {
+    tokenId: "token-7", credits: 10, buyerId: 3
+  });
+  assert.equal(intent.status, 201);
+  const created = await intent.json();
+  const id = created.transaction.operationId;
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM notifications").get().n, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM blockchain_operation_effect_rows WHERE phase='INTENT'").get().n, 1);
+
+  const submitted = await post(running.base, `/api/blockchain/operations/${id}/submitted`, { txHash: TX });
+  assert.equal(submitted.status, 200);
+  const confirmed = await post(running.base, `/api/blockchain/operations/${id}/confirm`, { txHash: TX });
+  assert.equal(confirmed.status, 200);
+  assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=?").get(id).status, "CONFIRMED");
+  assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE userId=3 AND tokenId='token-7'").get().creditsOwned, 10);
+  assert.equal(db.prepare("SELECT availableCredits FROM carbon_credits WHERE tokenId='token-7'").get().availableCredits, 30);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM trades WHERE txHash=?").get(TX).n, 2);
+});
+
+test("delegated retirement journals request preparation and every confirmed retirement effect", async t => {
+  const db = fixture();
+  const running = await start(db, 1, "master_admin", chainAdapter(db, "RETIREMENT"));
+  await cleanup(t, db, running);
+
+  const intent = await post(running.base, "/api/blockchain/retirement-operator-intents/5");
+  assert.equal(intent.status, 201);
+  const created = await intent.json();
+  const id = created.transaction.operationId;
+  assert.ok(db.prepare("SELECT onchainReference FROM retirement_requests WHERE id=5").get().onchainReference);
+  assert.deepEqual(
+    db.prepare("SELECT phase,tableName FROM blockchain_operation_effect_rows ORDER BY sequence").all(),
+    [
+      { phase: "INTENT", tableName: "blockchain_operations" },
+      { phase: "INTENT", tableName: "retirement_requests" }
+    ]
+  );
+
+  const submitted = await post(running.base, `/api/blockchain/operations/${id}/submitted`, { txHash: TX });
+  assert.equal(submitted.status, 200);
+  const confirmed = await post(running.base, `/api/blockchain/operations/${id}/confirm`, { txHash: TX });
+  assert.equal(confirmed.status, 200);
+  assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=?").get(id).status, "CONFIRMED");
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM retirements WHERE txHash=?").get(TX).n, 1);
+  assert.equal(db.prepare("SELECT retiredCredits FROM projects WHERE id=7").get().retiredCredits, 25);
+  assert.equal(db.prepare("SELECT status FROM retirement_requests WHERE id=5").get().status, "Completed");
 });
