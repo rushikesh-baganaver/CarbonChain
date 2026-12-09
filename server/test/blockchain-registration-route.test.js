@@ -29,7 +29,8 @@ function fixture() {
     INSERT INTO oracle_assessments(projectId,assessmentId,assessmentStatus,responseJson)
       VALUES (7,'assessment-7','READY_FOR_HUMAN_REVIEW','{}');
   `);
-  db.exec(`CREATE TABLE blockchain_wallets (id INTEGER PRIMARY KEY AUTOINCREMENT,userId INTEGER NOT NULL,address TEXT NOT NULL UNIQUE,verifiedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(userId) REFERENCES users(id) ON DELETE CASCADE)`);\n  db.prepare("INSERT INTO blockchain_wallets(userId,address) VALUES (?,?)").run(1,WALLET);
+  db.exec(`CREATE TABLE blockchain_wallets (id INTEGER PRIMARY KEY AUTOINCREMENT,userId INTEGER NOT NULL,address TEXT NOT NULL UNIQUE,verifiedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(userId) REFERENCES users(id) ON DELETE CASCADE)`);
+  db.prepare("INSERT INTO blockchain_wallets(userId,address) VALUES (?,?)").run(1,WALLET);
   return db;
 }
 
