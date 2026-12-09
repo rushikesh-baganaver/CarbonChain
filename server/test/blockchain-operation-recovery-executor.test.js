@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const Database = require("better-sqlite3");
 const journal = require("../blockchain-operation-journal");
 const { executeReorgRecovery } = require("../blockchain-operation-recovery-executor");
+const indexer = require("../blockchain-indexer");
 
 const CHAIN = 31337;
 const CONTRACT = "0x2222222222222222222222222222222222222222";
@@ -84,5 +85,27 @@ test("executor aborts when proof is bound to a different transaction", async () 
       verifyOrphanProof:async operation=>({...await proof(operation),txHash:"0x"+"bb".repeat(32)})}),
       /canonical orphan proof/);
     assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE id=10").get().creditsOwned,100);
+  } finally { db.close(); }
+});
+
+test("end-to-end recovery re-quarantines a transaction re-included after the database rewind", async () => {
+  const db=setup();
+  try {
+    await executeReorgRecovery(db,{
+      operationIds:[1],chainId:CHAIN,contractAddress:CONTRACT,ancestorBlock:100,verifyOrphanProof:proof
+    });
+    assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE id=10").get().creditsOwned,90);
+    const receipt={transactionHash:TX,blockNumber:130,blockHash:"0x"+"cd".repeat(32),status:1,to:CONTRACT};
+    const provider={
+      getTransactionReceipt:async()=>receipt,
+      getTransaction:async()=>({to:CONTRACT}),
+      getBlock:async()=>({hash:receipt.blockHash})
+    };
+    const changed=await indexer.quarantineReincludedOperations(db,provider,{chainId:CHAIN,contractAddress:CONTRACT});
+    assert.equal(changed.length,1);
+    assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=1").get().status,"REORG_REVIEW_REQUIRED");
+    assert.equal(db.prepare("SELECT state FROM blockchain_operation_journals WHERE operationId=1").get().state,"QUARANTINED");
+    assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE id=10").get().creditsOwned,90);
+    assert.equal(db.prepare("SELECT status FROM blockchain_reorg_incidents WHERE txHash=? ORDER BY id DESC LIMIT 1").get(TX).status,"REVIEW_REQUIRED");
   } finally { db.close(); }
 });
