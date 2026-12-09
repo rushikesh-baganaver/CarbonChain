@@ -147,6 +147,10 @@ test("market transfer journals intent, notification, submission, portfolio, inve
   ]);
   assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=?").get(id).status, "CONFIRMED");
   assert.equal(db.prepare("SELECT state,txHash,blockNumber,logIndex FROM blockchain_operation_journals WHERE operationId=?").get(id).state, "APPLIED");
+  const marketGroups = db.prepare("SELECT DISTINCT dependencyGroup FROM blockchain_operation_effect_rows e JOIN blockchain_operation_journals j ON j.id=e.journalId WHERE j.operationId=? AND dependencyGroup IS NOT NULL ORDER BY dependencyGroup").all(id).map(row => row.dependencyGroup);
+  assert.deepEqual(marketGroups, [
+    "PORTFOLIO:2:token-7", "PORTFOLIO:3:token-7", "TOKEN:token-7", "TRADE:" + TX, "TRANSFER:" + id
+  ]);
   assert.deepEqual(
     db.prepare("SELECT phase,tableName,effectKind FROM blockchain_operation_effect_rows e JOIN blockchain_operation_journals j ON j.id=e.journalId WHERE j.operationId=? ORDER BY e.sequence").all(id),
     [
@@ -190,6 +194,8 @@ test("retirement journals intent references, submission, portfolio burn, retirem
     { status: "Completed", blockchainStatus: "CONFIRMED", retirementTxHash: TX, retirementBlockNumber: 205 }
   );
   assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=?").get(id).status, "CONFIRMED");
+  const retirementGroups = db.prepare("SELECT DISTINCT dependencyGroup FROM blockchain_operation_effect_rows e JOIN blockchain_operation_journals j ON j.id=e.journalId WHERE j.operationId=? AND dependencyGroup IS NOT NULL ORDER BY dependencyGroup").all(id).map(row => row.dependencyGroup);
+  assert.deepEqual(retirementGroups, ["PORTFOLIO:2:token-7", "PROJECT:7", "RETIREMENT_REQUEST:5"]);
   assert.deepEqual(
     db.prepare("SELECT phase,tableName,effectKind FROM blockchain_operation_effect_rows e JOIN blockchain_operation_journals j ON j.id=e.journalId WHERE j.operationId=? ORDER BY e.sequence").all(id),
     [
