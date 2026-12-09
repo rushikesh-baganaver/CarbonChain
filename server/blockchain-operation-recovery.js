@@ -203,6 +203,29 @@ function buildReorgRecoveryPlan(db, options = {}) {
     }
   }
 
+  // An unjournaled later operation has no trustworthy dependency map. Fail
+  // closed for any such confirmed operation on this chain rather than assuming
+  // that its effects are unrelated to the selected recovery set.
+  const legacyOperations = db.prepare(`
+    SELECT o.id,o.operationType,o.blockNumber,o.logIndex,o.chainId
+    FROM blockchain_operations o
+    LEFT JOIN blockchain_operation_journals j ON j.operationId=o.id
+    WHERE j.id IS NULL
+      AND o.status IN ('CONFIRMED','REORG_REVIEW_REQUIRED')
+      AND (o.chainId=? OR o.chainId IS NULL)
+  `).all(chainId);
+  for (const affected of headers) {
+    for (const candidate of legacyOperations) {
+      if (selectedIds.has(Number(candidate.id))) continue;
+      if (candidate.blockNumber === null || candidate.logIndex === null) {
+        throw new Error("Recovery plan conflict: a confirmed legacy operation has no complete receipt coordinates.");
+      }
+      if (compareCoordinates(candidate, affected) > 0) {
+        throw new Error("Recovery plan conflict: a later confirmed legacy operation has no dependency journal.");
+      }
+    }
+  }
+
   const simulatedRows = new Map();
   const steps = [];
   for (const header of headers) {
