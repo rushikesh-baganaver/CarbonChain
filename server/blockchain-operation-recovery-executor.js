@@ -2,6 +2,7 @@
 
 const { TABLE_COLUMNS } = require("./blockchain-operation-journal");
 const { buildReorgRecoveryPlan } = require("./blockchain-operation-recovery");
+const { proveOrphanedTransaction } = require("./blockchain-operation-orphan-proof");
 
 const PRESERVED_AUDIT_TABLES = new Set([
   "blockchain_operations", "notifications", "credit_price_history", "trades", "retirements"
@@ -153,4 +154,15 @@ async function executeReorgRecovery(db, options = {}) {
   return execute.immediate();
 }
 
-module.exports = { executeReorgRecovery };
+async function recoverOrphanedOperations(db, provider, options = {}) {
+  return executeReorgRecovery(db, {
+    ...options,
+    verifyOrphanProof: (operation, proofOptions) => proveOrphanedTransaction(
+      provider,
+      operation,
+      { ...proofOptions, finalityDepth: options.finalityDepth, maxScanBlocks: options.maxScanBlocks }
+    )
+  });
+}
+
+module.exports = { executeReorgRecovery, recoverOrphanedOperations };
