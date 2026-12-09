@@ -143,7 +143,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       if(enabled&&!["admin","reviewer","master_admin"].includes(target.role))return res.status(403).json({message:"Only Admins, Reviewers or the Master Admin can receive delegated blockchain operational roles. Revocation remains available for former staff."});
       const targetWallet=walletFor(targetId);if(!targetWallet)return res.status(409).json({message:"Target user must verify a wallet first."});
       const data=chain.encodeRoleUpdate(targetWallet.address,role,enabled);
-      const op=saveOp("ROLE_UPDATE",req.user.id,wallet.address,{targetId,targetAddress:targetWallet.address,role,enabled,data});
+      const op=db.transaction(()=>{const created=saveOp("ROLE_UPDATE",req.user.id,wallet.address,{targetId,targetAddress:targetWallet.address,role,enabled,data});operationJournal.recordEffect(db,created,{phase:"INTENT",tableName:"blockchain_operations",rowKey:{id:created.id},fields:{status:true,txHash:true,chainId:true,updatedAt:true},before:null,after:created,effectKind:"INSERT",metadata:{chainId:ready.chainId,contractAddress:ready.cfg.contractAddress}});return created;})();
       res.status(201).json({target,transaction:envelope(op,data)});
     }catch(e){res.status(400).json({message:e.message});}
   });
@@ -152,7 +152,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       const {wallet,ready}=await masterWallet(req.user.id),action=String(req.body.action||"");
       if(!["pause","unpause"].includes(action))return res.status(400).json({message:"Action must be pause or unpause."});
       const data=chain.iface.encodeFunctionData(action==="pause"?"pausePlatform":"unpausePlatform",[]);
-      const op=saveOp("PLATFORM_CONTROL",req.user.id,wallet.address,{action,data});
+      const op=db.transaction(()=>{const created=saveOp("PLATFORM_CONTROL",req.user.id,wallet.address,{action,data});operationJournal.recordEffect(db,created,{phase:"INTENT",tableName:"blockchain_operations",rowKey:{id:created.id},fields:{status:true,txHash:true,chainId:true,updatedAt:true},before:null,after:created,effectKind:"INSERT",metadata:{chainId:ready.chainId,contractAddress:ready.cfg.contractAddress}});return created;})();
       res.status(201).json({transaction:envelope(op,data),paused:ready.paused});
     }catch(e){res.status(400).json({message:e.message});}
   });
@@ -302,7 +302,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
     try{
       const holder=walletFor(req.user.id);if(!holder)throw new Error("Verify the holder wallet first.");
       const operatorAddress=chain.normalizeAddress(req.body.operatorAddress),approved=req.body.approved!==false;
-      const data=chain.encodeApproval(operatorAddress,approved),op=saveOp("APPROVAL",req.user.id,holder.address,{holderAddress:holder.address,operatorAddress,approved,data});
+      const data=chain.encodeApproval(operatorAddress,approved),op=db.transaction(()=>{const created=saveOp("APPROVAL",req.user.id,holder.address,{holderAddress:holder.address,operatorAddress,approved,data});operationJournal.recordEffect(db,created,{phase:"INTENT",tableName:"blockchain_operations",rowKey:{id:created.id},fields:{status:true,txHash:true,chainId:true,updatedAt:true},before:null,after:created,effectKind:"INSERT"});return created;})();
       res.status(201).json({transaction:envelope(op,data),message:approved?"Submit this approval transaction from the holder wallet.":"Submit this revocation transaction from the holder wallet."});
     }catch(e){res.status(400).json({message:e.message});}
   });
@@ -395,7 +395,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       const ready=await chain.assertReady(),tx=await ready.provider.getTransaction(txHash);
       if(!tx||tx.from.toLowerCase()!==op.walletAddress.toLowerCase()||tx.to?.toLowerCase()!==ready.cfg.contractAddress.toLowerCase())throw new Error("Submitted transaction sender or contract does not match this operation.");
       if(p.data&&tx.data.toLowerCase()!==p.data.toLowerCase())throw new Error("Submitted transaction calldata does not match the prepared operation.");
-      if(["PROJECT_REGISTRATION","PROJECT_VERIFICATION","ISSUANCE_CAP"].includes(op.operationType)){
+      if(["PROJECT_REGISTRATION","PROJECT_VERIFICATION","ISSUANCE_CAP","ROLE_UPDATE","PLATFORM_CONTROL","APPROVAL"].includes(op.operationType)){
         db.transaction(()=>{
           const before=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
           const changed=db.prepare("UPDATE blockchain_operations SET status='SUBMITTED',txHash=?,chainId=?,updatedAt=CURRENT_TIMESTAMP WHERE id=? AND status='PENDING'").run(txHash,ready.chainId,op.id);
@@ -434,7 +434,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       if(p.data&&tx.data.toLowerCase()!==p.data.toLowerCase())throw new Error("Transaction calldata does not match the prepared operation.");
       if(!verified.receipt||String(verified.receipt.hash||verified.receipt.transactionHash||"").toLowerCase()!==txHash.toLowerCase())throw new Error("Transaction receipt does not match the submitted transaction hash.");
       if(!verified.success){
-        if(["PROJECT_REGISTRATION","PROJECT_VERIFICATION","ISSUANCE_CAP"].includes(op.operationType)){
+        if(["PROJECT_REGISTRATION","PROJECT_VERIFICATION","ISSUANCE_CAP","ROLE_UPDATE","PLATFORM_CONTROL","APPROVAL"].includes(op.operationType)){
           db.transaction(()=>{
             const beforeOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
             db.prepare("UPDATE blockchain_operations SET status='FAILED',txHash=?,chainId=?,blockNumber=?,errorMessage='Transaction reverted on-chain',updatedAt=CURRENT_TIMESTAMP WHERE id=?")
@@ -545,10 +545,26 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
           operationJournal.setReceiptMetadata(db,op.id,{chainId:verified.chainId,contractAddress:verified.contractAddress,txHash,blockNumber:verified.receipt.blockNumber,logIndex:ev.logIndex},"APPLIED");
         }else if(op.operationType==="APPROVAL"){
           const ev=event(verified,"ApprovalForAll",a=>a.account.toLowerCase()===p.holderAddress.toLowerCase()&&a.operator.toLowerCase()===p.operatorAddress.toLowerCase()&&a.approved===p.approved);
-          if(!ev)throw new Error("Expected ApprovalForAll event not found.");updateOp(ev);
+          if(!ev)throw new Error("Expected ApprovalForAll event not found.");
+          const beforeOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);updateOp(ev);
+          const afterOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"blockchain_operations",rowKey:{id:op.id},fields:{status:true,txHash:true,chainId:true,blockNumber:true,logIndex:true,updatedAt:true},before:beforeOp,after:afterOp});
+          operationJournal.setReceiptMetadata(db,op.id,{chainId:verified.chainId,contractAddress:verified.contractAddress,txHash,blockNumber:verified.receipt.blockNumber,logIndex:ev.logIndex},"APPLIED");
         }else if(op.operationType==="ROLE_UPDATE"){
           const ev=event(verified,"OperationalRoleUpdated",a=>a.account.toLowerCase()===p.targetAddress.toLowerCase()&&a.role.toLowerCase()===chain.ROLE_HASHES[p.role].toLowerCase()&&a.enabled===p.enabled&&a.changedBy.toLowerCase()===op.walletAddress.toLowerCase());
-          if(!ev)throw new Error("Expected OperationalRoleUpdated event not found.");updateOp(ev);
+          if(!ev)throw new Error("Expected OperationalRoleUpdated event not found.");
+          const beforeOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);updateOp(ev);
+          const afterOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"blockchain_operations",rowKey:{id:op.id},fields:{status:true,txHash:true,chainId:true,blockNumber:true,logIndex:true,updatedAt:true},before:beforeOp,after:afterOp});
+          operationJournal.setReceiptMetadata(db,op.id,{chainId:verified.chainId,contractAddress:verified.contractAddress,txHash,blockNumber:verified.receipt.blockNumber,logIndex:ev.logIndex},"APPLIED");
+        }else if(op.operationType==="PLATFORM_CONTROL"){
+          const expectedPaused=p.action==="pause";
+          const ev=event(verified,"PlatformPauseChanged",a=>a.paused===expectedPaused&&a.changedBy.toLowerCase()===op.walletAddress.toLowerCase());
+          if(!ev)throw new Error("Expected PlatformPauseChanged event for the prepared Master Admin action was not found.");
+          const beforeOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);updateOp(ev);
+          const afterOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"blockchain_operations",rowKey:{id:op.id},fields:{status:true,txHash:true,chainId:true,blockNumber:true,logIndex:true,updatedAt:true},before:beforeOp,after:afterOp});
+          operationJournal.setReceiptMetadata(db,op.id,{chainId:verified.chainId,contractAddress:verified.contractAddress,txHash,blockNumber:verified.receipt.blockNumber,logIndex:ev.logIndex},"APPLIED");
         }else if(op.operationType==="ISSUANCE"){
           const ev=event(verified,"CreditsIssued",a=>a.recipient.toLowerCase()===p.recipient.toLowerCase()&&a.tokenId===BigInt(p.onchainTokenId)&&a.amount===BigInt(p.credits)&&a.issuedBy.toLowerCase()===op.walletAddress.toLowerCase());
           if(!ev)throw new Error("Expected CreditsIssued event not found.");
