@@ -63,17 +63,18 @@ function rollback(db, chainId, address, ancestor) {
   // receipt block so they cannot remain falsely CONFIRMED after a reorg.
   const managedOperations = db.prepare(`
     SELECT DISTINCT o.id,o.operationType,o.txHash,
-      COALESCE(j.blockNumber,o.blockNumber) AS blockNumber
+      COALESCE(j.blockNumber,o.blockNumber) AS blockNumber,
+      j.contractAddress AS operationContractAddress
     FROM blockchain_operations o
     LEFT JOIN blockchain_operation_journals j ON j.operationId=o.id
     WHERE o.status IN ('CONFIRMED','REORG_REVIEW_REQUIRED')
       AND (
-        (j.id IS NOT NULL AND j.chainId=? AND lower(j.contractAddress)=lower(?) AND j.blockNumber>?)
-        OR
-        (j.id IS NULL AND (o.chainId=? OR o.chainId IS NULL) AND o.blockNumber>?)
+        (o.chainId=? AND (o.blockNumber>? OR j.blockNumber>?))
+        OR (j.chainId=? AND j.blockNumber>?)
+        OR (o.chainId IS NULL AND o.blockNumber>?)
       )
     ORDER BY blockNumber DESC,o.id DESC
-  `).all(chainId,address,ancestor,chainId,ancestor);
+  `).all(chainId,ancestor,ancestor,chainId,ancestor,ancestor);
 
   if (managedEvents.length || managedOperations.length) {
     const quarantine = db.transaction(() => {
@@ -106,7 +107,7 @@ function rollback(db, chainId, address, ancestor) {
       const findOperation = db.prepare("SELECT id,operationType FROM blockchain_operations WHERE lower(txHash)=lower(?) LIMIT 1");
 
       for (const operation of managedOperations) {
-        insert.run(operation.id,operation.operationType,chainId,address,ancestor,operation.txHash,operation.blockNumber);
+        insert.run(operation.id,operation.operationType,chainId,operation.operationContractAddress || address,ancestor,operation.txHash,operation.blockNumber);
         markOperationById.run(operation.id);
       }
       for (const row of managedEvents) {
