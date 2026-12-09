@@ -262,7 +262,7 @@ function buildReorgRecoveryPlan(db, options = {}) {
       let restored;
       let action;
       if (effect.effectKind === "INSERT" &&
-          ["blockchain_operations", "notifications", "trades", "retirements"].includes(effect.tableName)) {
+          ["blockchain_operations", "notifications", "credit_price_history", "trades", "retirements"].includes(effect.tableName)) {
         // These rows are audit evidence or user-visible history. Preserve them;
         // a future executor must mark affected trade/retirement evidence for review.
         restored = current;
