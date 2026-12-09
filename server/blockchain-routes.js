@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const chain = require("./blockchain");
+const operationJournal = require("./blockchain-operation-journal");
 
 function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
   const addColumn = (table, column, definition) => {
@@ -20,6 +21,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
     txHash TEXT UNIQUE,chainId INTEGER,blockNumber INTEGER,logIndex INTEGER,payloadJson TEXT NOT NULL,
     errorMessage TEXT,createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updatedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY(requestedBy) REFERENCES users(id))`).run();
+  operationJournal.ensureSchema(db);
   for (const [table,column,definition] of [
     ["carbon_credits","onchainTokenId","TEXT"],["carbon_credits","chainId","INTEGER"],
     ["carbon_credits","contractAddress","TEXT"],["carbon_credits","issuanceTxHash","TEXT"],
@@ -167,9 +169,19 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       const onchain=await ready.contract.getProject(projectRef);
       if(onchain.registered)throw new Error("This deterministic project reference is already registered on-chain. Reconcile the existing transaction before retrying.");
       const data=chain.encodeProjectRegistration(projectRef,metadataURI);
-      const op=saveOp("PROJECT_REGISTRATION",req.user.id,wallet.address,{projectId,projectRef,metadataURI,data},projectId,null,null);
-      db.prepare("UPDATE projects SET blockchainProjectRef=?,blockchainRegistrationStatus='PENDING',blockchainChainId=?,blockchainContractAddress=? WHERE id=?")
-        .run(projectRef,ready.chainId,ready.cfg.contractAddress,projectId);
+      const op=db.transaction(()=>{
+        const created=saveOp("PROJECT_REGISTRATION",req.user.id,wallet.address,{projectId,projectRef,metadataURI,data},projectId,null,null);
+        const before=db.prepare("SELECT * FROM projects WHERE id=?").get(projectId);
+        db.prepare("UPDATE projects SET blockchainProjectRef=?,blockchainRegistrationStatus='PENDING',blockchainChainId=?,blockchainContractAddress=? WHERE id=?")
+          .run(projectRef,ready.chainId,ready.cfg.contractAddress,projectId);
+        const after=db.prepare("SELECT * FROM projects WHERE id=?").get(projectId);
+        operationJournal.recordEffect(db,created,{
+          phase:"INTENT",tableName:"projects",rowKey:{id:projectId},
+          fields:{blockchainProjectRef:true,blockchainRegistrationStatus:true,blockchainChainId:true,blockchainContractAddress:true},
+          before,after,dependencyGroup:"PROJECT:"+projectId
+        });
+        return created;
+      })();
       res.status(201).json({message:"Project registration transaction prepared. The contract allocates the token ID; the database will record it only after receipt confirmation.",projectRef,transaction:envelope(op,data)});
     }catch(e){res.status(400).json({message:e.message||"Could not prepare project registration."});}
   });
@@ -362,7 +374,17 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       const ready=await chain.assertReady(),tx=await ready.provider.getTransaction(txHash);
       if(!tx||tx.from.toLowerCase()!==op.walletAddress.toLowerCase()||tx.to?.toLowerCase()!==ready.cfg.contractAddress.toLowerCase())throw new Error("Submitted transaction sender or contract does not match this operation.");
       if(p.data&&tx.data.toLowerCase()!==p.data.toLowerCase())throw new Error("Submitted transaction calldata does not match the prepared operation.");
-      db.prepare("UPDATE blockchain_operations SET status='SUBMITTED',txHash=?,chainId=?,updatedAt=CURRENT_TIMESTAMP WHERE id=? AND status='PENDING'").run(txHash,ready.chainId,op.id);
+      db.transaction(()=>{
+        const before=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
+        const changed=db.prepare("UPDATE blockchain_operations SET status='SUBMITTED',txHash=?,chainId=?,updatedAt=CURRENT_TIMESTAMP WHERE id=? AND status='PENDING'").run(txHash,ready.chainId,op.id);
+        if(changed.changes!==1)throw new Error("Operation state changed before submission could be journaled.");
+        const after=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
+        operationJournal.recordEffect(db,op,{
+          phase:"SUBMISSION",tableName:"blockchain_operations",rowKey:{id:op.id},
+          fields:{status:true,txHash:true,chainId:true,updatedAt:true},before,after,
+          metadata:{chainId:ready.chainId,contractAddress:ready.cfg.contractAddress,txHash}
+        });
+      })();
       res.json({message:"Transaction hash recorded. Waiting for chain confirmation.",txHash});
     }catch(e){res.status(400).json({message:e.message||"Could not record submitted transaction."});}
   });
@@ -388,10 +410,26 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
       if(!verified.receipt||String(verified.receipt.hash||verified.receipt.transactionHash||"").toLowerCase()!==txHash.toLowerCase())throw new Error("Transaction receipt does not match the submitted transaction hash.");
       if(!verified.success){
         db.transaction(()=>{
+          const beforeOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
           db.prepare("UPDATE blockchain_operations SET status='FAILED',txHash=?,chainId=?,blockNumber=?,errorMessage='Transaction reverted on-chain',updatedAt=CURRENT_TIMESTAMP WHERE id=?")
             .run(txHash,verified.chainId,verified.receipt.blockNumber,op.id);
-          if(op.operationType==="PROJECT_REGISTRATION")db.prepare("UPDATE projects SET blockchainRegistrationStatus='FAILED' WHERE id=? AND blockchainRegistrationStatus='PENDING'").run(p.projectId);
+          const afterOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
+          operationJournal.recordEffect(db,op,{
+            phase:"FAILURE",tableName:"blockchain_operations",rowKey:{id:op.id},
+            fields:{status:true,txHash:true,chainId:true,blockNumber:true,errorMessage:true,updatedAt:true},
+            before:beforeOp,after:afterOp,metadata:{chainId:verified.chainId,contractAddress:verified.contractAddress,txHash,blockNumber:verified.receipt.blockNumber}
+          });
+          if(op.operationType==="PROJECT_REGISTRATION"){
+            const before=db.prepare("SELECT * FROM projects WHERE id=?").get(p.projectId);
+            db.prepare("UPDATE projects SET blockchainRegistrationStatus='FAILED' WHERE id=? AND blockchainRegistrationStatus='PENDING'").run(p.projectId);
+            const after=db.prepare("SELECT * FROM projects WHERE id=?").get(p.projectId);
+            if(before.blockchainRegistrationStatus!==after.blockchainRegistrationStatus)operationJournal.recordEffect(db,op,{
+              phase:"FAILURE",tableName:"projects",rowKey:{id:p.projectId},
+              fields:{blockchainRegistrationStatus:true},before,after,dependencyGroup:"PROJECT:"+p.projectId
+            });
+          }
           if(op.operationType==="PROJECT_VERIFICATION")db.prepare("UPDATE projects SET blockchainVerificationStatus='FAILED' WHERE id=? AND blockchainVerificationStatus='PENDING'").run(p.projectId);
+          operationJournal.setReceiptMetadata(db,op.id,{chainId:verified.chainId,contractAddress:verified.contractAddress,txHash,blockNumber:verified.receipt.blockNumber,logIndex:null},"APPLIED");
         })();
         return res.status(409).json({message:"The transaction was confirmed as reverted. No project lifecycle or credit balance changes were applied.",txHash,blockNumber:verified.receipt.blockNumber});
       }
@@ -406,9 +444,24 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
           if(!ev)throw new Error("Expected ProjectRegistered event with the prepared project reference and registrar was not found.");
           const project=db.prepare("SELECT * FROM projects WHERE id=?").get(p.projectId);
           if(!project||project.blockchainProjectRef?.toLowerCase()!==p.projectRef.toLowerCase())throw new Error("Project reference changed after registration was prepared.");
+          const before=db.prepare("SELECT * FROM projects WHERE id=?").get(p.projectId);
           db.prepare("UPDATE projects SET blockchainRegistrationStatus='CONFIRMED',blockchainRegistrationTxHash=?,blockchainRegistrationBlockNumber=?,blockchainRegistrationLogIndex=?,blockchainTokenId=?,blockchainChainId=?,blockchainContractAddress=? WHERE id=?")
             .run(txHash,verified.receipt.blockNumber,ev.logIndex,String(ev.args.tokenId),verified.chainId,verified.contractAddress,p.projectId);
+          const after=db.prepare("SELECT * FROM projects WHERE id=?").get(p.projectId);
+          operationJournal.recordEffect(db,op,{
+            phase:"CONFIRMATION",tableName:"projects",rowKey:{id:p.projectId},
+            fields:{blockchainRegistrationStatus:true,blockchainRegistrationTxHash:true,blockchainRegistrationBlockNumber:true,blockchainRegistrationLogIndex:true,blockchainTokenId:true,blockchainChainId:true,blockchainContractAddress:true},
+            before,after,dependencyGroup:"PROJECT:"+p.projectId
+          });
+          const beforeOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
           updateOp(ev);
+          const afterOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
+          operationJournal.recordEffect(db,op,{
+            phase:"CONFIRMATION",tableName:"blockchain_operations",rowKey:{id:op.id},
+            fields:{status:true,txHash:true,chainId:true,blockNumber:true,logIndex:true,updatedAt:true},
+            before:beforeOp,after:afterOp
+          });
+          operationJournal.setReceiptMetadata(db,op.id,{chainId:verified.chainId,contractAddress:verified.contractAddress,txHash,blockNumber:verified.receipt.blockNumber,logIndex:ev.logIndex},"APPLIED");
         }else if(op.operationType==="PROJECT_VERIFICATION"){
           const ev=event(verified,"ProjectVerificationRecorded",a=>
             a.projectRef.toLowerCase()===p.projectRef.toLowerCase()&&
