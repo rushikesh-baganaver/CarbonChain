@@ -641,7 +641,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
             db.prepare("DELETE FROM portfolio WHERE id=? AND creditsOwned<=0").run(seller.id);
             operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:seller.id},
               fields:{id:true,userId:true,tokenId:true,creditsOwned:true,totalSpent:true},
-              before:sellerAfterUpdate,after:null,effectKind:"DELETE",dependencyGroup:buyerDependency});
+              before:sellerAfterUpdate,after:null,effectKind:"DELETE",dependencyGroup:sellerDependency});
           }
           const buyer=db.prepare("SELECT * FROM portfolio WHERE userId=? AND tokenId=?").get(p.buyerId,op.tokenId);
           const total=Number(op.quantity)*Number(p.price);
@@ -649,14 +649,14 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
             db.prepare("UPDATE portfolio SET creditsOwned=creditsOwned+? WHERE id=?").run(op.quantity,buyer.id);
             const buyerAfter=db.prepare("SELECT * FROM portfolio WHERE id=?").get(buyer.id);
             operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:buyer.id},
-              fields:{creditsOwned:true},before:buyer,after:buyerAfter,dependencyGroup:tokenDependency});
+              fields:{creditsOwned:true},before:buyer,after:buyerAfter,dependencyGroup:buyerDependency});
           }else{
             const buyerId=db.prepare("INSERT INTO portfolio (userId,tokenId,creditsOwned,totalSpent) VALUES (?,?,?,?)")
               .run(p.buyerId,op.tokenId,op.quantity,total).lastInsertRowid;
             const buyerAfter=db.prepare("SELECT * FROM portfolio WHERE id=?").get(buyerId);
             operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:buyerId},
               fields:{id:true,userId:true,tokenId:true,creditsOwned:true,totalSpent:true},
-              before:null,after:buyerAfter,effectKind:"INSERT",dependencyGroup:portfolioDependency});
+              before:null,after:buyerAfter,effectKind:"INSERT",dependencyGroup:buyerDependency});
           }
           const creditBefore=db.prepare("SELECT * FROM carbon_credits WHERE tokenId=?").get(op.tokenId);
           if(!creditBefore)throw new Error("Credit batch disappeared before marketplace reconciliation.");
@@ -665,7 +665,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
           if(avail.changes!==1)throw new Error("Marketplace availability changed before reconciliation.");
           const creditAfter=db.prepare("SELECT * FROM carbon_credits WHERE tokenId=?").get(op.tokenId);
           operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"carbon_credits",rowKey:{id:creditBefore.id},
-            fields:{availableCredits:true},before:creditBefore,after:creditAfter,dependencyGroup:dependency});
+            fields:{availableCredits:true},before:creditBefore,after:creditAfter,dependencyGroup:tokenDependency});
           const sellTradeId=db.prepare("INSERT INTO trades (userId,tokenId,credits,pricePerCredit,totalAmount,estimatedValue,type,paymentStatus,txHash,chainId) VALUES (?,?,?,?,0,?,'SELL','NOT_SETTLED',?,?)")
             .run(p.sellerId,op.tokenId,op.quantity,p.price,total,txHash,verified.chainId).lastInsertRowid;
           const sellTrade=db.prepare("SELECT * FROM trades WHERE id=?").get(sellTradeId);
@@ -698,12 +698,12 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
           db.prepare("UPDATE portfolio SET creditsOwned=creditsOwned-? WHERE id=?").run(request.credits,holding.id);
           const holdingAfterUpdate=db.prepare("SELECT * FROM portfolio WHERE id=?").get(holding.id);
           operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:holding.id},
-            fields:{creditsOwned:true},before:holding,after:holdingAfterUpdate,dependencyGroup:dependency});
+            fields:{creditsOwned:true},before:holding,after:holdingAfterUpdate,dependencyGroup:portfolioDependency});
           if(Number(holdingAfterUpdate.creditsOwned)<=0){
             db.prepare("DELETE FROM portfolio WHERE id=? AND creditsOwned<=0").run(holding.id);
             operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:holding.id},
               fields:{id:true,userId:true,tokenId:true,creditsOwned:true,totalSpent:true},
-              before:holdingAfterUpdate,after:null,effectKind:"DELETE",dependencyGroup:dependency});
+              before:holdingAfterUpdate,after:null,effectKind:"DELETE",dependencyGroup:portfolioDependency});
           }
           const retirementId=db.prepare("INSERT INTO retirements (projectId,userId,tokenId,credits,amount,reason,retirementReference,retiredAt,onchainReference,txHash,chainId,blockNumber,logIndex,contractAddress) VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP,?,?,?,?,?,?)")
             .run(request.projectId,request.userId,request.tokenId,request.credits,request.credits,request.reason,p.humanReference,p.onchainReference,txHash,verified.chainId,verified.receipt.blockNumber,ev.logIndex,verified.contractAddress).lastInsertRowid;
