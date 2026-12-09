@@ -130,8 +130,11 @@ function mountBlockchainRecoveryAdminRoutes(app, db, requireAuth, requireRole, c
             operationIds, chainId: approval.chainId,
             contractAddress: approval.contractAddress,
             ancestorBlock: approval.ancestorBlock,
-            finalityDepth: Number(req.body.finalityDepth || ready.cfg.confirmations || 1),
-            maxScanBlocks: Number(req.body.maxScanBlocks || 5000)
+            finalityDepth: Math.max(
+              Number(process.env.BLOCKCHAIN_RECOVERY_FINALITY_DEPTH || ready.cfg.confirmations || 12),
+              Number(req.body.finalityDepth || 0)
+            ),
+            maxScanBlocks: Math.min(10000, Math.max(1, Number(req.body.maxScanBlocks || 5000)))
           });
           db.prepare("UPDATE blockchain_recovery_approvals SET state='CONSUMED',executedAt=CURRENT_TIMESTAMP,resultJson=? WHERE id=? AND state='EXECUTING'")
             .run(JSON.stringify(result), approvalId);
