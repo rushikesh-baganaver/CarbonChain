@@ -67,7 +67,7 @@ function rollback(db, chainId, address, ancestor) {
       j.contractAddress AS operationContractAddress
     FROM blockchain_operations o
     LEFT JOIN blockchain_operation_journals j ON j.operationId=o.id
-    WHERE o.status IN ('CONFIRMED','REORG_REVIEW_REQUIRED')
+    WHERE o.status IN ('CONFIRMED','FAILED','REORG_REVIEW_REQUIRED')
       AND (
         (o.chainId=? AND (o.blockNumber>? OR j.blockNumber>?))
         OR (j.chainId=? AND j.blockNumber>?)
@@ -102,7 +102,7 @@ function rollback(db, chainId, address, ancestor) {
       `);
       const markEvent = db.prepare("UPDATE blockchain_indexer_events SET status='REORG_REVIEW_REQUIRED' WHERE id=?");
       const markOperationById = db.prepare(
-        "UPDATE blockchain_operations SET status='REORG_REVIEW_REQUIRED',errorMessage='Canonical-chain reorganization detected; application effects require manual reconciliation.' WHERE id=? AND status IN ('CONFIRMED','REORG_REVIEW_REQUIRED')"
+        "UPDATE blockchain_operations SET status='REORG_REVIEW_REQUIRED',errorMessage='Canonical-chain reorganization detected; application effects require manual reconciliation.' WHERE id=? AND status IN ('CONFIRMED','FAILED','REORG_REVIEW_REQUIRED')"
       );
       const findOperation = db.prepare("SELECT id,operationType FROM blockchain_operations WHERE lower(txHash)=lower(?) LIMIT 1");
 
@@ -118,7 +118,7 @@ function rollback(db, chainId, address, ancestor) {
       }
     });
     quarantine();
-    throw new Error("Reorganization includes app-managed or confirmed CarbonChain operations. Their application effects were quarantined for manual reconciliation; indexer cursor and block history were preserved.");
+    throw new Error("Reorganization includes app-managed or confirmed/reverted CarbonChain operations. Their application effects were quarantined for manual reconciliation; indexer cursor and block history were preserved.");
   }
 
   const rows=db.prepare("SELECT * FROM blockchain_indexer_events WHERE chainId=? AND lower(contractAddress)=lower(?) AND blockNumber>? AND status='APPLIED' ORDER BY blockNumber DESC,logIndex DESC,itemIndex DESC").all(chainId,address,ancestor);
