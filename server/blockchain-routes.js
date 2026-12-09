@@ -242,7 +242,16 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       const currentCap=await ready.contract.issuanceCap(BigInt(onchainTokenId));
       if(currentCap===BigInt(cap))return res.status(409).json({message:"The exact Master Admin issuance cap is already set."});
       const data=chain.encodeIssuanceCap(onchainTokenId,cap);
-      const op=saveOp("ISSUANCE_CAP",req.user.id,wallet.address,{projectId,onchainTokenId,cap,data},projectId,null,cap);
+      const op=db.transaction(()=>{
+        const created=saveOp("ISSUANCE_CAP",req.user.id,wallet.address,{projectId,onchainTokenId,cap,data},projectId,null,cap);
+        operationJournal.recordEffect(db,created,{
+          phase:"INTENT",tableName:"blockchain_operations",rowKey:{id:created.id},
+          fields:{status:true,txHash:true,chainId:true,updatedAt:true},
+          before:null,after:created,effectKind:"INSERT",
+          metadata:{chainId:ready.chainId,contractAddress:ready.cfg.contractAddress}
+        });
+        return created;
+      })();
       res.status(201).json({message:"Master Admin cap transaction prepared. No issuer can mint more or less than this approved amount.",transaction:envelope(op,data),currentCap:String(currentCap),approvedCap:cap});
     }catch(e){res.status(400).json({message:e.message});}
   });
@@ -386,7 +395,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       const ready=await chain.assertReady(),tx=await ready.provider.getTransaction(txHash);
       if(!tx||tx.from.toLowerCase()!==op.walletAddress.toLowerCase()||tx.to?.toLowerCase()!==ready.cfg.contractAddress.toLowerCase())throw new Error("Submitted transaction sender or contract does not match this operation.");
       if(p.data&&tx.data.toLowerCase()!==p.data.toLowerCase())throw new Error("Submitted transaction calldata does not match the prepared operation.");
-      if(["PROJECT_REGISTRATION","PROJECT_VERIFICATION"].includes(op.operationType)){
+      if(["PROJECT_REGISTRATION","PROJECT_VERIFICATION","ISSUANCE_CAP"].includes(op.operationType)){
         db.transaction(()=>{
           const before=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
           const changed=db.prepare("UPDATE blockchain_operations SET status='SUBMITTED',txHash=?,chainId=?,updatedAt=CURRENT_TIMESTAMP WHERE id=? AND status='PENDING'").run(txHash,ready.chainId,op.id);
@@ -425,7 +434,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       if(p.data&&tx.data.toLowerCase()!==p.data.toLowerCase())throw new Error("Transaction calldata does not match the prepared operation.");
       if(!verified.receipt||String(verified.receipt.hash||verified.receipt.transactionHash||"").toLowerCase()!==txHash.toLowerCase())throw new Error("Transaction receipt does not match the submitted transaction hash.");
       if(!verified.success){
-        if(["PROJECT_REGISTRATION","PROJECT_VERIFICATION"].includes(op.operationType)){
+        if(["PROJECT_REGISTRATION","PROJECT_VERIFICATION","ISSUANCE_CAP"].includes(op.operationType)){
           db.transaction(()=>{
             const beforeOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
             db.prepare("UPDATE blockchain_operations SET status='FAILED',txHash=?,chainId=?,blockNumber=?,errorMessage='Transaction reverted on-chain',updatedAt=CURRENT_TIMESTAMP WHERE id=?")
@@ -491,6 +500,19 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
             phase:"CONFIRMATION",tableName:"blockchain_operations",rowKey:{id:op.id},
             fields:{status:true,txHash:true,chainId:true,blockNumber:true,logIndex:true,updatedAt:true},
             before:beforeOp,after:afterOp
+          });
+          operationJournal.setReceiptMetadata(db,op.id,{chainId:verified.chainId,contractAddress:verified.contractAddress,txHash,blockNumber:verified.receipt.blockNumber,logIndex:ev.logIndex},"APPLIED");
+        }else if(op.operationType==="ISSUANCE_CAP"){
+          const ev=event(verified,"ProjectIssuanceCapSet",a=>a.tokenId===BigInt(p.onchainTokenId)&&a.cap===BigInt(p.cap)&&a.changedBy.toLowerCase()===op.walletAddress.toLowerCase());
+          if(!ev)throw new Error("Expected ProjectIssuanceCapSet event with the approved cap and Master Admin was not found.");
+          const beforeOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
+          updateOp(ev);
+          const afterOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
+          operationJournal.recordEffect(db,op,{
+            phase:"CONFIRMATION",tableName:"blockchain_operations",rowKey:{id:op.id},
+            fields:{status:true,txHash:true,chainId:true,blockNumber:true,logIndex:true,updatedAt:true},
+            before:beforeOp,after:afterOp,
+            metadata:{chainId:verified.chainId,contractAddress:verified.contractAddress,txHash,blockNumber:verified.receipt.blockNumber,logIndex:ev.logIndex}
           });
           operationJournal.setReceiptMetadata(db,op.id,{chainId:verified.chainId,contractAddress:verified.contractAddress,txHash,blockNumber:verified.receipt.blockNumber,logIndex:ev.logIndex},"APPLIED");
         }else if(op.operationType==="PROJECT_VERIFICATION"){
