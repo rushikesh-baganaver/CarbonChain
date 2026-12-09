@@ -74,6 +74,13 @@ function applyTransfer(db, ctx, item) {
 }
 
 async function quarantineReincludedOperations(db, provider, context) {
+  db.prepare(`CREATE TABLE IF NOT EXISTS blockchain_reorg_incidents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,operationId INTEGER,operationType TEXT,
+    chainId INTEGER NOT NULL,contractAddress TEXT NOT NULL,ancestorBlock INTEGER NOT NULL,
+    txHash TEXT NOT NULL,blockNumber INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'REVIEW_REQUIRED',
+    createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(chainId,contractAddress,txHash,blockNumber)
+  )`).run();
   const operations = db.prepare(`
     SELECT id,operationType,txHash,blockNumber FROM blockchain_operations
     WHERE status='REORG_REVERSED' AND chainId=?
