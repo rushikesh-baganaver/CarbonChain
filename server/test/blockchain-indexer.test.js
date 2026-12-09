@@ -212,3 +212,34 @@ test("transaction reappearing after finalized recovery is quarantined, not doubl
   assert.equal(db.prepare("SELECT COUNT(*) n FROM blockchain_reorg_incidents WHERE operationId=77").get().n,1);
   db.close();
 });
+
+
+test("re-included non-transfer operation is quarantined using its canonical receipt", async () => {
+  const db=fixture();
+  const address="0x0000000000000000000000000000000000000009";
+  const txHash="0x"+ "e2".repeat(32);
+  db.prepare("INSERT INTO blockchain_operations(id,operationType,txHash,status,chainId,blockNumber) VALUES(44,'PROJECT_VERIFICATION',?,'REORG_REVERSED',31337,20)").run(txHash);
+  db.prepare(`CREATE TABLE IF NOT EXISTS blockchain_reorg_incidents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,operationId INTEGER,operationType TEXT,
+    chainId INTEGER NOT NULL,contractAddress TEXT NOT NULL,ancestorBlock INTEGER NOT NULL,
+    txHash TEXT NOT NULL,blockNumber INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'REVIEW_REQUIRED',
+    createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(chainId,contractAddress,txHash,blockNumber)
+  )`).run();
+  db.prepare("INSERT INTO blockchain_reorg_incidents(operationId,operationType,chainId,contractAddress,ancestorBlock,txHash,blockNumber,status) VALUES(44,'PROJECT_VERIFICATION',31337,?,15,?,20,'RECOVERED')")
+    .run(address,txHash);
+  const receipt={transactionHash:txHash,blockNumber:30,blockHash:"0x"+"fa".repeat(32),status:1,to:address};
+  const provider={
+    getTransactionReceipt:async hash=>hash===txHash?receipt:null,
+    getTransaction:async()=>({to:address}),
+    getBlock:async number=>number===30?{hash:receipt.blockHash}:null
+  };
+  try {
+    const result=await indexer.quarantineReincludedOperations(db,provider,{chainId:31337,contractAddress:address});
+    assert.equal(result.length,1);
+    assert.equal(result[0].operationId,44);
+    assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=44").get().status,"REORG_REVIEW_REQUIRED");
+    const incident=db.prepare("SELECT ancestorBlock,blockNumber,status FROM blockchain_reorg_incidents WHERE operationId=44 ORDER BY id DESC LIMIT 1").get();
+    assert.deepEqual(incident,{ancestorBlock:15,blockNumber:30,status:"REVIEW_REQUIRED"});
+  } finally { db.close(); }
+});
