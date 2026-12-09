@@ -157,7 +157,7 @@ function mountBlockchainRecoveryAdminRoutes(app, db, requireAuth, requireRole, c
             contractAddress: approval.contractAddress,
             ancestorBlock: approval.ancestorBlock,
             finalityDepth: Math.max(
-              Number(process.env.BLOCKCHAIN_RECOVERY_FINALITY_DEPTH || ready.cfg.confirmations || 12),
+              Number(process.env.BLOCKCHAIN_RECOVERY_FINALITY_DEPTH || 12),
               Number(req.body.finalityDepth || 0)
             ),
             maxScanBlocks: Math.min(10000, Math.max(1, Number(req.body.maxScanBlocks || 5000)))
