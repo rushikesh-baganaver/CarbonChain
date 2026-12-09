@@ -80,7 +80,7 @@ function addConfirmedOperation(db, { blockNumber, logIndex, beforeCredits, after
 }
 
 function plan(db, operationIds) {
-  return buildReorgRecoveryPlan(db, { operationIds, chainId: CHAIN, contractAddress: CONTRACT });
+  return buildReorgRecoveryPlan(db, { operationIds, chainId: CHAIN, contractAddress: CONTRACT, ancestorBlock: 100 });
 }
 
 test("builds a read-only reverse-order plan and preserves the operation audit anchor", () => {
@@ -167,6 +167,19 @@ test("rejects tampered journal images and missing journals", () => {
     db.prepare("UPDATE blockchain_operation_effect_rows SET afterHash='tampered' WHERE tableName='portfolio'").run();
     assert.throws(() => plan(db, [op.id]), /image hash mismatch/);
     assert.throws(() => plan(db, [999]), /no journal header/);
+  } finally {
+    db.close();
+  }
+});
+
+test("rejects a selected operation at or below the proposed common ancestor", () => {
+  const db = fixture();
+  try {
+    const op = addConfirmedOperation(db, { blockNumber: 105, logIndex: 6, beforeCredits: 100, afterCredits: 90, txSuffix: "a7" });
+    assert.throws(
+      () => buildReorgRecoveryPlan(db, { operationIds: [op.id], chainId: CHAIN, contractAddress: CONTRACT, ancestorBlock: 105 }),
+      /above the common ancestor/
+    );
   } finally {
     db.close();
   }
