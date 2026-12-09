@@ -1,0 +1,86 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const Database = require("better-sqlite3");
+const journal = require("../blockchain-operation-journal");
+const { executeReorgRecovery } = require("../blockchain-operation-recovery-executor");
+
+const CHAIN = 31337;
+const CONTRACT = "0x2222222222222222222222222222222222222222";
+const TX = "0x" + "aa".repeat(32);
+
+function setup() {
+  const db = new Database(":memory:");
+  db.exec(`
+    CREATE TABLE blockchain_operations(
+      id INTEGER PRIMARY KEY,operationType TEXT,status TEXT,txHash TEXT,chainId INTEGER,
+      blockNumber INTEGER,logIndex INTEGER,errorMessage TEXT,updatedAt TEXT
+    );
+    CREATE TABLE portfolio(id INTEGER PRIMARY KEY,userId INTEGER,tokenId TEXT,creditsOwned REAL,totalSpent REAL);
+    INSERT INTO portfolio VALUES(10,2,'CC-7',90,0);
+  `);
+  journal.ensureSchema(db);
+  const op = { id: 1, operationType: "MARKET_TRANSFER", status: "PENDING", txHash: null,
+    chainId: null, blockNumber: null, logIndex: null, errorMessage: null, updatedAt: "t1" };
+  db.prepare("INSERT INTO blockchain_operations VALUES(1,?,'PENDING',NULL,NULL,NULL,NULL,NULL,'t1')")
+    .run(op.operationType);
+  journal.recordEffect(db, op, { phase:"INTENT",tableName:"blockchain_operations",rowKey:{id:1},
+    fields:{status:true,txHash:true,chainId:true,updatedAt:true},before:null,after:op,effectKind:"INSERT" });
+  const beforeSubmit = db.prepare("SELECT * FROM blockchain_operations WHERE id=1").get();
+  db.prepare("UPDATE blockchain_operations SET status='SUBMITTED',txHash=?,chainId=?,updatedAt='t2' WHERE id=1")
+    .run(TX,CHAIN);
+  const afterSubmit = db.prepare("SELECT * FROM blockchain_operations WHERE id=1").get();
+  journal.recordEffect(db, op, { phase:"SUBMISSION",tableName:"blockchain_operations",rowKey:{id:1},
+    fields:{status:true,txHash:true,chainId:true,updatedAt:true},before:beforeSubmit,after:afterSubmit });
+  const beforePortfolio = db.prepare("SELECT * FROM portfolio WHERE id=10").get();
+  db.prepare("UPDATE portfolio SET creditsOwned=100 WHERE id=10").run();
+  const afterPortfolio = db.prepare("SELECT * FROM portfolio WHERE id=10").get();
+  journal.recordEffect(db, op, { phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:10},
+    fields:{creditsOwned:true},before:beforePortfolio,after:afterPortfolio,dependencyGroup:"TOKEN:CC-7" });
+  const beforeOp = db.prepare("SELECT * FROM blockchain_operations WHERE id=1").get();
+  db.prepare("UPDATE blockchain_operations SET status='REORG_REVIEW_REQUIRED',blockNumber=105,logIndex=3,updatedAt='t3' WHERE id=1").run();
+  const afterOp = db.prepare("SELECT * FROM blockchain_operations WHERE id=1").get();
+  journal.recordEffect(db, op, { phase:"CONFIRMATION",tableName:"blockchain_operations",rowKey:{id:1},
+    fields:{status:true,txHash:true,chainId:true,blockNumber:true,logIndex:true,updatedAt:true},before:beforeOp,after:afterOp });
+  journal.setReceiptMetadata(db,1,{chainId:CHAIN,contractAddress:CONTRACT,txHash:TX,blockNumber:105,logIndex:3},"APPLIED");
+  db.prepare("INSERT INTO blockchain_reorg_incidents(chainId,contractAddress,ancestorBlock,txHash,blockNumber,status) VALUES(?,?,?,?,?,'REVIEW_REQUIRED')")
+    .run(CHAIN,CONTRACT,100,TX,105);
+  return db;
+}
+
+const proof = async operation => ({
+  classification:"ORPHANED_PROVEN",txHash:operation.txHash,chainId:CHAIN,
+  contractAddress:CONTRACT,ancestorBlock:100,stableHead:180
+});
+
+test("executor restores app rows atomically and retains operation and journal audit", async () => {
+  const db=setup();
+  try {
+    const result=await executeReorgRecovery(db,{operationIds:[1],chainId:CHAIN,contractAddress:CONTRACT,ancestorBlock:100,verifyOrphanProof:proof});
+    assert.equal(result.mode,"EXECUTED");
+    assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE id=10").get().creditsOwned,90);
+    assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=1").get().status,"REORG_REVERSED");
+    assert.equal(db.prepare("SELECT state FROM blockchain_operation_journals WHERE operationId=1").get().state,"REVERSED");
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM blockchain_operation_effect_rows").get().n,4);
+  } finally { db.close(); }
+});
+
+test("executor refuses missing-receipt or unproven transactions without writes", async () => {
+  const db=setup();
+  try {
+    await assert.rejects(() => executeReorgRecovery(db,{operationIds:[1],chainId:CHAIN,contractAddress:CONTRACT,ancestorBlock:100,
+      verifyOrphanProof:async operation=>({...await proof(operation),classification:"NOT_FOUND_UNPROVEN"})}),
+      /canonical orphan proof/);
+    assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE id=10").get().creditsOwned,100);
+    assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=1").get().status,"REORG_REVIEW_REQUIRED");
+  } finally { db.close(); }
+});
+
+test("executor aborts when proof is bound to a different transaction", async () => {
+  const db=setup();
+  try {
+    await assert.rejects(() => executeReorgRecovery(db,{operationIds:[1],chainId:CHAIN,contractAddress:CONTRACT,ancestorBlock:100,
+      verifyOrphanProof:async operation=>({...await proof(operation),txHash:"0x"+"bb".repeat(32)})}),
+      /canonical orphan proof/);
+    assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE id=10").get().creditsOwned,100);
+  } finally { db.close(); }
+});
