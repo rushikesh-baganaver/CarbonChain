@@ -2,7 +2,7 @@
 
 ## Scope
 
-This branch implements journal capture for project registration, project verification, issuance-cap preparation, role delegation, platform control, and holder approval operations. It does not enable automatic reorg reversal. The indexer remains fail-closed for app-managed operations.
+This branch implements journal capture for project registration, project verification, issuance-cap preparation, role delegation, platform control, holder approval, and credit issuance operations. It does not enable automatic reorg reversal. The indexer remains fail-closed for app-managed operations.
 
 ## Implemented
 
@@ -30,6 +30,13 @@ This branch implements journal capture for project registration, project verific
   - Reverted receipts journal operation failure state and receipt coordinates atomically.
   - Role delegation and platform pause/unpause remain Master Admin-only. Holder approval remains holder-authorized and separate from Master Admin delegation.
 
+- Integrated journal capture for `ISSUANCE`:
+  - Intent and submission operation metadata are journaled atomically.
+  - Successful confirmation requires an exact `CreditsIssued` event matching recipient, token ID, quantity, and issuer.
+  - Credit batch, initial price-history row, owner portfolio row, project tokenization fields, operation confirmation and receipt coordinates are journaled in one SQLite transaction.
+  - Reverted receipts journal operation failure without creating local credit records.
+  - Route tests cover successful reconciliation, intent rollback, reverted receipts, and injected confirmation-journal failure rollback.
+
 - Integrated journal capture for `PROJECT_VERIFICATION`:
   - Intent preparation: operation creation and project verification state/hash changes are captured in one SQLite transaction.
   - Submission: operation submission metadata is journaled atomically.
@@ -42,7 +49,7 @@ This branch implements journal capture for project registration, project verific
 ## Deliberate limits
 
 - No automatic rollback or replay is enabled.
-- `ISSUANCE`, `MARKET_TRANSFER`, and `RETIREMENT` business effects are not yet journaled. Issuance-cap, role-update, platform-control, and approval currently journal operation metadata only, not external chain state as local business rows.
+- `MARKET_TRANSFER` and `RETIREMENT` business effects are not yet journaled. Issuance-cap, role-update, platform-control, and approval currently journal operation metadata only, not external chain state as local business rows.
 - Other operation types retain their existing behavior. Their reorg handling remains quarantine/manual review.
 - The current journal helper is an initial schema and capture primitive, not yet a general-purpose safe restore engine.
 - The uploaded alternate marketplace and retirement contracts have not been imported or deployed.
@@ -52,8 +59,7 @@ This branch implements journal capture for project registration, project verific
 
 1. Verify the migration against a separately copied version of the user's existing Windows SQLite database. Never run experimental migration work against the original database.
 2. Add and run dedicated route-level tests for `ROLE_UPDATE`, `PLATFORM_CONTROL`, and `APPROVAL`, including intent, submission, confirmation, revert, event mismatch and injected journal-write failure.
-3. Extend journal capture to `ISSUANCE`, including credit, price-history, portfolio and project effects.
-4. Implement marketplace transfer and retirement journaling only after dependency-aware, compare-before-restore conflict handling is designed and tested.
+3. Implement marketplace transfer and retirement journaling only after dependency-aware, compare-before-restore conflict handling is designed and tested.
 5. Implement safe recovery/replay only after the relevant operation types have complete lifecycle coverage and conflict tests.
 6. Review the uploaded marketplace and retirement designs separately, preserving the immutable Master Admin authority model.
 
