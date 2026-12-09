@@ -52,7 +52,7 @@ function applyTransfer(db, ctx, item) {
     )`).run();
     db.prepare("INSERT OR IGNORE INTO blockchain_reorg_incidents(operationId,operationType,chainId,contractAddress,ancestorBlock,txHash,blockNumber,status) VALUES(?,?,?,?,?,?,?,'REVIEW_REQUIRED')")
       .run(managed.id,managed.operationType,ctx.chainId,ctx.contractAddress,item.blockNumber > 0 ? item.blockNumber - 1 : 0,item.txHash,item.blockNumber);
-  } else if (managed) status = "APP_MANAGED";
+  } else if (managed) status = managed.status === "REORG_REVIEW_REQUIRED" ? "REVIEW_REQUIRED" : "APP_MANAGED";
   else if (token && item.fromAddress.toLowerCase() !== ZERO && item.toAddress.toLowerCase() !== ZERO) {
     const from = db.prepare("SELECT userId FROM blockchain_wallets WHERE lower(address)=lower(?)").get(item.fromAddress);
     const to = db.prepare("SELECT userId FROM blockchain_wallets WHERE lower(address)=lower(?)").get(item.toAddress);
@@ -71,6 +71,54 @@ function applyTransfer(db, ctx, item) {
       .run(key,ctx.chainId,ctx.contractAddress,item.blockNumber,item.blockHash,item.txHash,item.logIndex,item.itemIndex,item.eventName,item.tokenId,item.fromAddress,item.toAddress,item.amount,status,fromUserId,toUserId);
   }
   return status;
+}
+
+async function quarantineReincludedOperations(db, provider, context) {
+  const operations = db.prepare(`
+    SELECT id,operationType,txHash,blockNumber FROM blockchain_operations
+    WHERE status='REORG_REVERSED' AND chainId=?
+      AND txHash IS NOT NULL AND txHash<>''
+    ORDER BY blockNumber,id
+  `).all(context.chainId);
+  const changed = [];
+  for (const operation of operations) {
+    const receipt = await provider.getTransactionReceipt(operation.txHash);
+    if (!receipt || !Number.isSafeInteger(Number(receipt.blockNumber))) continue;
+    const transaction = await provider.getTransaction(operation.txHash);
+    const destination = transaction?.to || receipt.to;
+    if (!destination || destination.toLowerCase() !== context.contractAddress.toLowerCase()) continue;
+    const canonicalBlock = await provider.getBlock(Number(receipt.blockNumber));
+    if (!canonicalBlock || !receipt.blockHash ||
+        canonicalBlock.hash.toLowerCase() !== receipt.blockHash.toLowerCase()) continue;
+
+    const priorIncident = db.prepare(`
+      SELECT ancestorBlock FROM blockchain_reorg_incidents
+      WHERE chainId=? AND lower(contractAddress)=lower(?) AND lower(txHash)=lower(?)
+      ORDER BY id DESC LIMIT 1
+    `).get(context.chainId,context.contractAddress,operation.txHash);
+    const ancestor = priorIncident ? Number(priorIncident.ancestorBlock) :
+      Math.max(0, Number(operation.blockNumber || receipt.blockNumber) - 1);
+    db.transaction(() => {
+      db.prepare(`CREATE TABLE IF NOT EXISTS blockchain_reorg_incidents (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,operationId INTEGER,operationType TEXT,
+        chainId INTEGER NOT NULL,contractAddress TEXT NOT NULL,ancestorBlock INTEGER NOT NULL,
+        txHash TEXT NOT NULL,blockNumber INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'REVIEW_REQUIRED',
+        createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(chainId,contractAddress,txHash,blockNumber)
+      )`).run();
+      db.prepare("UPDATE blockchain_operations SET status='REORG_REVIEW_REQUIRED',errorMessage='Previously reversed transaction was re-included on the canonical chain; manual reconciliation is required.',updatedAt=CURRENT_TIMESTAMP WHERE id=? AND status='REORG_REVERSED'")
+        .run(operation.id);
+      db.prepare("UPDATE blockchain_operation_journals SET state='QUARANTINED',updatedAt=CURRENT_TIMESTAMP WHERE operationId=? AND state='REVERSED'")
+        .run(operation.id);
+      db.prepare(`INSERT OR IGNORE INTO blockchain_reorg_incidents
+        (operationId,operationType,chainId,contractAddress,ancestorBlock,txHash,blockNumber,status)
+        VALUES(?,?,?,?,?,?,?,'REVIEW_REQUIRED')`)
+        .run(operation.id,operation.operationType,context.chainId,context.contractAddress,
+          ancestor,operation.txHash,Number(receipt.blockNumber));
+    })();
+    changed.push({operationId:Number(operation.id),txHash:operation.txHash,blockNumber:Number(receipt.blockNumber)});
+  }
+  return changed;
 }
 
 function rollback(db, chainId, address, ancestor) {
@@ -180,6 +228,7 @@ async function syncExternalEvents(db, options={}) {
       rollback(db,chainId,address,ancestor); cursor=ancestor;
     }
   }
+  const reincludedOperations = await quarantineReincludedOperations(db, provider, { chainId, contractAddress: address });
   const counts={applied:0,reviewRequired:0,appManaged:0,duplicates:0};
   const topics=["TransferSingle","TransferBatch"].map(name=>chain.iface.getEvent(name).topicHash);
   for(let start=cursor+1;start<=safeHead;start+=CHUNK_SIZE){
@@ -207,11 +256,11 @@ async function syncExternalEvents(db, options={}) {
     });
     commit(); cursor=end;
   }
-  return {chainId,contractAddress:address,scannedTo:cursor,safeHead,...counts};
+  return {chainId,contractAddress:address,scannedTo:cursor,safeHead,reincludedOperations,...counts};
 }
 
 if(require.main===module){
   const db=new Database(process.env.CARBONCHAIN_DB_PATH||path.join(__dirname,"carbonchain.db"));
   syncExternalEvents(db,{startBlock:Number(process.env.BLOCKCHAIN_DEPLOYMENT_BLOCK||0)}).then(result=>{console.log(JSON.stringify(result,null,2));db.close();}).catch(error=>{console.error("Indexer stopped:",error.message);db.close();process.exitCode=1;});
 }
-module.exports={ensureSchema,syncExternalEvents,applyTransfer,rollback};
+module.exports={ensureSchema,syncExternalEvents,applyTransfer,rollback,quarantineReincludedOperations};
