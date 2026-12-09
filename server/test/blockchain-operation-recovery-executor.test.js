@@ -60,7 +60,12 @@ test("executor restores app rows atomically and retains operation and journal au
     const result=await executeReorgRecovery(db,{operationIds:[1],chainId:CHAIN,contractAddress:CONTRACT,ancestorBlock:100,verifyOrphanProof:proof});
     assert.equal(result.mode,"EXECUTED");
     assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE id=10").get().creditsOwned,90);
-    assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=1").get().status,"REORG_REVERSED");
+    const recoveredOperation=db.prepare("SELECT status,txHash,chainId,blockNumber,logIndex FROM blockchain_operations WHERE id=1").get();
+    assert.equal(recoveredOperation.status,"REORG_REVERSED");
+    assert.equal(recoveredOperation.txHash,TX);
+    assert.equal(recoveredOperation.chainId,CHAIN);
+    assert.equal(recoveredOperation.blockNumber,105);
+    assert.equal(recoveredOperation.logIndex,3);
     assert.equal(db.prepare("SELECT state FROM blockchain_operation_journals WHERE operationId=1").get().state,"REVERSED");
     assert.equal(db.prepare("SELECT status FROM blockchain_reorg_incidents WHERE txHash=?").get(TX).status,"RECOVERED");
     assert.equal(db.prepare("SELECT COUNT(*) n FROM blockchain_operation_effect_rows").get().n,4);
