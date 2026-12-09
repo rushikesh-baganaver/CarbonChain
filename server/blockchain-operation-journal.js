@@ -5,7 +5,9 @@ const TABLE_COLUMNS = Object.freeze({
   projects: new Set([
     "id", "blockchainProjectRef", "blockchainRegistrationStatus", "blockchainRegistrationTxHash",
     "blockchainRegistrationBlockNumber", "blockchainRegistrationLogIndex", "blockchainTokenId",
-    "blockchainChainId", "blockchainContractAddress"
+    "blockchainChainId", "blockchainContractAddress", "status", "blockchainVerificationStatus",
+    "blockchainVerificationHash", "blockchainVerificationTxHash", "blockchainVerificationBlockNumber",
+    "blockchainVerificationLogIndex"
   ]),
   blockchain_operations: new Set([
     "id", "status", "txHash", "chainId", "blockNumber", "logIndex", "errorMessage", "updatedAt"
