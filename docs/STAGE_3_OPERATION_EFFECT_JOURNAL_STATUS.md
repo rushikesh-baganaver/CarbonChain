@@ -48,11 +48,11 @@ This branch implements lifecycle journal capture for project registration, proje
   - Intent creation and submission are journaled; the holder-signed flow also captures the seller notification insert in the same transaction as the operation intent.
   - Successful confirmation captures seller portfolio decrement and possible row deletion, buyer portfolio update/insert, credit availability decrement, both trade inserts, operation confirmation and receipt coordinates in one SQLite transaction.
   - Reverted receipts journal the failed operation without applying portfolio, inventory or trade changes.
-  - Added route-level tests for holder-signed transfer reconciliation, full effect ordering, seller-row deletion, buyer-row insertion and injected intent journal failure.
+  - Added route-level tests for holder-signed and delegated transfer reconciliation, full effect ordering, seller-row deletion, buyer-row insertion, reverted receipts, mismatched events and injected intent journal failure.
 - Integrated journal capture for `RETIREMENT` (holder-signed and delegated intent preparation):
   - Intent creation and retirement-request reference updates are captured atomically; submission and reverted-receipt operation state are journaled.
   - Successful confirmation captures holder portfolio decrement and possible deletion, retirement ledger insertion, project retired-credit/status changes, retirement-request completion, operation confirmation and receipt coordinates in one SQLite transaction.
-  - Added route-level tests for holder retirement reconciliation and injected confirmation-journal failure rollback.
+  - Added route-level tests for holder-signed and delegated retirement reconciliation, reverted receipts, mismatched events and injected confirmation-journal failure rollback.
 - Expanded the strict table/column allowlist to cover the marketplace and retirement business rows, including inserted/deleted rows and their before-images.
 - Added stable cross-operation dependency groups to operation intents and business effects: project, token, per-holder portfolio, price history, trade, retirement request, role, platform control and holder/operator approval. The recovery planner can now identify later confirmed operations that depend on the same logical asset or governance state.
 - Added a legacy-schema migration integration test that mounts the blockchain routes against an isolated in-memory legacy database, verifies existing project/credit/request/trade records are preserved, checks required additive columns and foreign keys, and repeats the migration to verify idempotency.
