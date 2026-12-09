@@ -184,3 +184,31 @@ test("rejects a selected operation at or below the proposed common ancestor", ()
     db.close();
   }
 });
+
+test("rejects a later confirmed legacy operation with no dependency journal", () => {
+  const db = fixture();
+  try {
+    const first = addConfirmedOperation(db, { blockNumber: 105, logIndex: 6, beforeCredits: 100, afterCredits: 90, txSuffix: "a8" });
+    db.prepare(`
+      INSERT INTO blockchain_operations(operationType,status,txHash,chainId,blockNumber,logIndex,updatedAt)
+      VALUES('RETIREMENT','CONFIRMED','0x${"b8".repeat(32)}',31337,106,1,'t4')
+    `).run();
+    assert.throws(() => plan(db, [first.id]), /later confirmed legacy operation has no dependency journal/);
+  } finally {
+    db.close();
+  }
+});
+
+test("rejects a confirmed legacy operation whose receipt coordinates are incomplete", () => {
+  const db = fixture();
+  try {
+    const first = addConfirmedOperation(db, { blockNumber: 105, logIndex: 6, beforeCredits: 100, afterCredits: 90, txSuffix: "a9" });
+    db.prepare(`
+      INSERT INTO blockchain_operations(operationType,status,txHash,chainId,blockNumber,logIndex,updatedAt)
+      VALUES('ROLE_UPDATE','CONFIRMED','0x${"b9".repeat(32)}',31337,NULL,NULL,'t4')
+    `).run();
+    assert.throws(() => plan(db, [first.id]), /legacy operation has no complete receipt coordinates/);
+  } finally {
+    db.close();
+  }
+});
