@@ -132,6 +132,7 @@ async function executeReorgRecovery(db, options = {}) {
     const journal = db.prepare(
       "UPDATE blockchain_operation_journals SET state='REVERSED',updatedAt=CURRENT_TIMESTAMP WHERE operationId=? AND state IN ('APPLIED','QUARANTINED')"
     );
+    const hasTable = name => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
     for (const operation of freshPlan.operationOrder) {
       const result = mark.run(
         "Canonical reorganisation proven; application effects restored. Original transaction retained for audit.",
@@ -140,6 +141,22 @@ async function executeReorgRecovery(db, options = {}) {
       if (result.changes !== 1) throw new Error("Recovery execution aborted because an operation was not quarantined.");
       const journalResult = journal.run(operation.operationId);
       if (journalResult.changes !== 1) throw new Error("Recovery execution aborted because its journal state changed.");
+      if (hasTable("blockchain_reorg_incidents")) {
+        db.prepare("UPDATE blockchain_reorg_incidents SET status='RECOVERED' WHERE chainId=? AND lower(contractAddress)=lower(?) AND lower(txHash)=lower(?) AND blockNumber=?")
+          .run(chainId, contractAddress, operation.txHash, operation.blockNumber);
+      }
+      if (hasTable("blockchain_indexer_events")) {
+        db.prepare("UPDATE blockchain_indexer_events SET status='REORG_REVERSED' WHERE chainId=? AND lower(contractAddress)=lower(?) AND lower(txHash)=lower(?) AND blockNumber>? AND status='REORG_REVIEW_REQUIRED'")
+          .run(chainId, contractAddress, operation.txHash, ancestorBlock);
+      }
+    }
+    if (hasTable("blockchain_indexer_blocks")) {
+      db.prepare("DELETE FROM blockchain_indexer_blocks WHERE chainId=? AND lower(contractAddress)=lower(?) AND blockNumber>?")
+        .run(chainId, contractAddress, ancestorBlock);
+    }
+    if (hasTable("blockchain_indexer_state")) {
+      db.prepare("UPDATE blockchain_indexer_state SET lastBlock=?,updatedAt=CURRENT_TIMESTAMP WHERE chainId=? AND lower(contractAddress)=lower(?)")
+        .run(ancestorBlock, chainId, contractAddress);
     }
     return {
       mode: "EXECUTED",
