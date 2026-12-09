@@ -16,6 +16,13 @@ This branch implements the journal infrastructure and the first two operation li
   - Submission: operation submission metadata is journaled atomically.
   - Successful confirmation: project registration fields, operation confirmation metadata, and journal receipt coordinates are written atomically.
   - Reverted receipt: failure-derived operation and project registration state are journaled atomically.
+- Integrated journal capture for `ISSUANCE_CAP`:
+  - Intent creation: Master Admin-only cap preparation and operation insertion are captured atomically as an INSERT effect.
+  - Submission: operation submission metadata is journaled atomically.
+  - Successful confirmation: the exact `ProjectIssuanceCapSet` event is checked against the prepared token ID, cap, and Master Admin wallet; operation confirmation fields and receipt coordinates are journaled atomically.
+  - Reverted receipt: operation failure fields and receipt coordinates are journaled atomically.
+  - Added route-level tests for intent capture, intent rollback, submission, successful confirmation, reverted receipt, and confirmation rollback.
+
 - Integrated journal capture for `PROJECT_VERIFICATION`:
   - Intent preparation: operation creation and project verification state/hash changes are captured in one SQLite transaction.
   - Submission: operation submission metadata is journaled atomically.
@@ -47,7 +54,9 @@ This branch implements the journal infrastructure and the first two operation li
 
 GitHub Actions run #376 (`48362122951`) for commit `8f1e6aeef34e6f026ab66f5a1fe8b12fef6c7f10` completed successfully.
 
-GitHub Actions run #381 (`48362977723`) for commit `41161154351179b09a961bc2697ec47241390906` also completed successfully. All three jobs passed:
+GitHub Actions run #381 (`48362977723`) for commit `41161154351179b09a961bc2697ec47241390906` also completed successfully.
+
+GitHub Actions run #385 (`48363945130`) for commit `64433f01e60f814f2a27f44e4bb5707c177888ad` completed successfully. All three jobs passed, including the backend test suite executed in the backend syntax-check step, Oracle unit tests, Solidity compilation, and contract governance/lifecycle tests. All three jobs passed:
 - `application-checks`: backend dependency installation, backend JavaScript syntax check, frontend dependency installation, frontend build, and the configured backend test command.
 - `python-oracle-tests`: Oracle unit tests.
 - `blockchain-contract-tests`: blockchain dependency installation, Solidity compilation, and contract governance/lifecycle tests.
