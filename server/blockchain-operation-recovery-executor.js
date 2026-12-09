@@ -127,7 +127,7 @@ async function executeReorgRecovery(db, options = {}) {
     for (const step of freshPlan.steps) applyStep(db, step);
 
     const mark = db.prepare(
-      "UPDATE blockchain_operations SET status='REORG_REVERSED',errorMessage=?,updatedAt=CURRENT_TIMESTAMP WHERE id=? AND status='REORG_REVIEW_REQUIRED'"
+      "UPDATE blockchain_operations SET status='REORG_REVERSED',errorMessage=?,updatedAt=CURRENT_TIMESTAMP WHERE id=?"
     );
     const journal = db.prepare(
       "UPDATE blockchain_operation_journals SET state='REVERSED',updatedAt=CURRENT_TIMESTAMP WHERE operationId=? AND state IN ('APPLIED','QUARANTINED')"
