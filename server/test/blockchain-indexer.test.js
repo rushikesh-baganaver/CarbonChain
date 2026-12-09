@@ -192,3 +192,23 @@ test("reorg quarantines reverted receipt operations whose receipt block is remov
   assert.equal(db.prepare("SELECT operationType FROM blockchain_reorg_incidents WHERE txHash=?").get(txHash).operationType,"PROJECT_VERIFICATION");
   db.close();
 });
+
+test("transaction reappearing after finalized recovery is quarantined, not double-applied", () => {
+  const db=fixture();
+  const address="0x0000000000000000000000000000000000000009";
+  const txHash="0x"+"fe".repeat(32);
+  db.prepare("INSERT INTO blockchain_operations(id,operationType,txHash,status,chainId,blockNumber,logIndex,updatedAt) VALUES(77,'MARKET_TRANSFER',?,'REORG_REVERSED',31337,20,0,CURRENT_TIMESTAMP)").run(txHash);
+  const item={txHash,logIndex:0,itemIndex:0,eventName:"TransferSingle",blockNumber:30,
+    blockHash:"0x"+"99".repeat(32),tokenId:"7",
+    fromAddress:"0x0000000000000000000000000000000000000001",
+    toAddress:"0x0000000000000000000000000000000000000002",amount:"5"};
+  const key=[31337,address.toLowerCase(),txHash.toLowerCase(),0,0].join(":");
+  db.prepare("INSERT INTO blockchain_indexer_events(eventKey,chainId,contractAddress,blockNumber,blockHash,txHash,logIndex,itemIndex,eventName,tokenId,fromAddress,toAddress,amount,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'REORG_REVERSED')")
+    .run(key,31337,address,20,"0x"+"88".repeat(32),txHash,0,0,"TransferSingle","7",item.fromAddress,item.toAddress,"5");
+  assert.equal(indexer.applyTransfer(db,{chainId:31337,contractAddress:address},item),"REVIEW_REQUIRED");
+  assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=77").get().status,"REORG_REVIEW_REQUIRED");
+  assert.equal(db.prepare("SELECT status FROM blockchain_indexer_events WHERE eventKey=?").get(key).status,"REVIEW_REQUIRED");
+  assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE userId=1 AND tokenId='CC-1'").get().creditsOwned,20);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM blockchain_reorg_incidents WHERE operationId=77").get().n,1);
+  db.close();
+});
