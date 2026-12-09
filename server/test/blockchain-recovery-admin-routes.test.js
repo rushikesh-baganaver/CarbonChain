@@ -35,5 +35,5 @@ test("root-wallet approval message binds the exact recovery plan and operation s
   assert.match(message, /Approval ID: approval-1/);
   assert.match(message, /Plan SHA-256: abc123/);
   assert.match(message, /Operation IDs: 4,8/);
-  assert.equal(message.split("\\n").length, 8);
+  assert.equal(message.split("\n").length, 8);
 });
