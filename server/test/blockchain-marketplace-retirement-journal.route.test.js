@@ -256,7 +256,7 @@ test("delegated marketplace transfer journals the operation and all reconciliati
   const created = await intent.json();
   const id = created.transaction.operationId;
   assert.equal(db.prepare("SELECT COUNT(*) n FROM notifications").get().n, 0);
-  assert.equal(db.prepare("SELECT COUNT(*) n FROM blockchain_operation_effect_rows WHERE phase='INTENT'").get().n, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM blockchain_operation_effect_rows WHERE phase='INTENT'").get().n, 3);
 
   const submitted = await post(running.base, `/api/blockchain/operations/${id}/submitted`, { txHash: TX });
   assert.equal(submitted.status, 200);
@@ -265,7 +265,17 @@ test("delegated marketplace transfer journals the operation and all reconciliati
   assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=?").get(id).status, "CONFIRMED");
   assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE userId=3 AND tokenId='token-7'").get().creditsOwned, 10);
   assert.equal(db.prepare("SELECT availableCredits FROM carbon_credits WHERE tokenId='token-7'").get().availableCredits, 30);
+
   assert.equal(db.prepare("SELECT COUNT(*) n FROM trades WHERE txHash=?").get(TX).n, 2);
+  const delegatedTransferGroups = db.prepare("SELECT DISTINCT dependencyGroup FROM blockchain_operation_effect_rows e JOIN blockchain_operation_journals j ON j.id=e.journalId WHERE j.operationId=? AND dependencyGroup IS NOT NULL ORDER BY dependencyGroup").all(id).map(row => row.dependencyGroup);
+  assert.deepEqual(delegatedTransferGroups, [
+    "APPROVAL:" + SELLER.toLowerCase() + ":" + MASTER.toLowerCase(),
+    "PORTFOLIO:2:token-7",
+    "PORTFOLIO:3:token-7",
+    "ROLE:" + MASTER.toLowerCase() + ":MARKET_OPERATOR_ROLE",
+    "TOKEN:token-7",
+    "TRADE:" + TX
+  ]);
 });
 
 test("delegated retirement journals request preparation and every confirmed retirement effect", async t => {
@@ -282,6 +292,8 @@ test("delegated retirement journals request preparation and every confirmed reti
     db.prepare("SELECT phase,tableName FROM blockchain_operation_effect_rows ORDER BY sequence").all(),
     [
       { phase: "INTENT", tableName: "blockchain_operations" },
+      { phase: "INTENT", tableName: "blockchain_operations" },
+      { phase: "INTENT", tableName: "blockchain_operations" },
       { phase: "INTENT", tableName: "retirement_requests" }
     ]
   );
@@ -294,6 +306,14 @@ test("delegated retirement journals request preparation and every confirmed reti
   assert.equal(db.prepare("SELECT COUNT(*) n FROM retirements WHERE txHash=?").get(TX).n, 1);
   assert.equal(db.prepare("SELECT retiredCredits FROM projects WHERE id=7").get().retiredCredits, 25);
   assert.equal(db.prepare("SELECT status FROM retirement_requests WHERE id=5").get().status, "Completed");
+  const delegatedRetirementGroups = db.prepare("SELECT DISTINCT dependencyGroup FROM blockchain_operation_effect_rows e JOIN blockchain_operation_journals j ON j.id=e.journalId WHERE j.operationId=? AND dependencyGroup IS NOT NULL ORDER BY dependencyGroup").all(id).map(row => row.dependencyGroup);
+  assert.deepEqual(delegatedRetirementGroups, [
+    "APPROVAL:" + SELLER.toLowerCase() + ":" + MASTER.toLowerCase(),
+    "PORTFOLIO:2:token-7",
+    "PROJECT:7",
+    "RETIREMENT_REQUEST:5",
+    "ROLE:" + MASTER.toLowerCase() + ":RETIREMENT_OPERATOR_ROLE"
+  ]);
 });
 
 test("reverted marketplace transfer is journaled without changing portfolio, inventory or trade rows", async t => {
