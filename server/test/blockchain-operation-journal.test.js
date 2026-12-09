@@ -54,3 +54,19 @@ test("records receipt coordinates without replacing operation identity", () => {
   assert.equal(header.state, "APPLIED");
   db.close();
 });
+
+test("journal capture participates in the caller transaction and rolls back atomically", () => {
+  const db = setup();
+  const operation = db.prepare("SELECT * FROM blockchain_operations WHERE id=1").get();
+  assert.throws(() => db.transaction(() => {
+    journal.recordEffect(db, operation, {
+      phase: "INTENT", tableName: "projects", rowKey: { id: 42 },
+      fields: { blockchainProjectRef: true }, before: { blockchainProjectRef: null },
+      after: { blockchainProjectRef: "0xabc" }
+    });
+    throw new Error("injected failure");
+  })(), /injected failure/);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM blockchain_operation_journals").get().n, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM blockchain_operation_effect_rows").get().n, 0);
+  db.close();
+});
