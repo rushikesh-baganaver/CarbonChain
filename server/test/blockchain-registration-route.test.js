@@ -96,3 +96,95 @@ test("registration-intent route rolls back operation and project update if journ
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM blockchain_operation_journals").get().n,0);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM blockchain_operation_effect_rows").get().n,0);
 });
+
+
+function receiptChain({success=true, eventPresent=true}={}) {
+  const txHash="0x"+"ab".repeat(32);
+  const projectRef="0x"+(7).toString(16).padStart(64,"0");
+  const transaction={from:WALLET,to:CONTRACT,data:"0x1234"};
+  const event=eventPresent?{
+    name:"ProjectRegistered",
+    logIndex:2,
+    args:{projectRef,metadataURI:"carbonchain://projects/7",registrar:WALLET,tokenId:7n}
+  }:null;
+  const base=fakeChain();
+  base.assertReady=async()=>({
+    chainId:31337,masterAdmin:MASTER,cfg:{contractAddress:CONTRACT},
+    provider:{getTransaction:async()=>transaction},
+    contract:{getProject:async()=>({registered:false}),hasRole:async()=>true}
+  });
+  base.verifyTransactionReceipt=async()=>({
+    success,chainId:31337,contractAddress:CONTRACT,
+    receipt:{hash:txHash,blockNumber:91,events:event?[event]:[]}
+  });
+  return {chain:base,txHash};
+}
+
+async function createRegistration(base) {
+  const response=await post(base,"/api/blockchain/projects/7/registration-intents");
+  assert.equal(response.status,201);
+  return response.json();
+}
+
+test("submission route records submitted hash and journal effect after validating transaction", async (t) => {
+  const db=fixture(), {chain,txHash}=receiptChain(), running=await start(db,chain);
+  t.after(async()=>{await new Promise(resolve=>running.server.close(resolve));db.close();});
+  const intent=await createRegistration(running.base), id=intent.transaction.operationId;
+  const response=await post(running.base,`/api/blockchain/operations/${id}/submitted`,{txHash});
+  assert.equal(response.status,200);
+  assert.equal(db.prepare("SELECT status,txHash,chainId FROM blockchain_operations WHERE id=?").get(id).status,"SUBMITTED");
+  const row=db.prepare(`SELECT e.phase,e.tableName,e.beforeJson,e.afterJson
+    FROM blockchain_operation_effect_rows e JOIN blockchain_operation_journals j ON j.id=e.journalId
+    WHERE j.operationId=? AND e.phase='SUBMISSION'`).get(id);
+  assert.equal(row.phase,"SUBMISSION");
+  assert.equal(row.tableName,"blockchain_operations");
+  assert.match(row.beforeJson,/"status":"PENDING"/);
+  assert.match(row.afterJson,/"status":"SUBMITTED"/);
+});
+
+test("submission route rejects mismatched calldata without changing operation or journal", async (t) => {
+  const db=fixture(), {chain,txHash}=receiptChain();
+  const original=chain.assertReady;
+  chain.assertReady=async()=>{const ready=await original();ready.provider.getTransaction=async()=>({from:WALLET,to:CONTRACT,data:"0xdead"});return ready;};
+  const running=await start(db,chain);
+  t.after(async()=>{await new Promise(resolve=>running.server.close(resolve));db.close();});
+  const intent=await createRegistration(running.base), id=intent.transaction.operationId;
+  const response=await post(running.base,`/api/blockchain/operations/${id}/submitted`,{txHash});
+  assert.equal(response.status,400);
+  assert.equal(db.prepare("SELECT status,txHash FROM blockchain_operations WHERE id=?").get(id).status,"PENDING");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM blockchain_operation_effect_rows WHERE phase='SUBMISSION'").get().n,0);
+});
+
+test("confirmation route applies verified receipt and journals project plus operation effects", async (t) => {
+  const db=fixture(), {chain,txHash}=receiptChain(), running=await start(db,chain);
+  t.after(async()=>{await new Promise(resolve=>running.server.close(resolve));db.close();});
+  const intent=await createRegistration(running.base), id=intent.transaction.operationId;
+  const submitted=await post(running.base,`/api/blockchain/operations/${id}/submitted`,{txHash});
+  assert.equal(submitted.status,200);
+  const response=await post(running.base,`/api/blockchain/operations/${id}/confirm`,{txHash});
+  assert.equal(response.status,200);
+  const op=db.prepare("SELECT status,blockNumber,logIndex FROM blockchain_operations WHERE id=?").get(id);
+  assert.deepEqual(op,{status:"CONFIRMED",blockNumber:91,logIndex:2});
+  const project=db.prepare("SELECT blockchainRegistrationStatus,blockchainTokenId,blockchainRegistrationTxHash FROM projects WHERE id=7").get();
+  assert.deepEqual(project,{blockchainRegistrationStatus:"CONFIRMED",blockchainTokenId:"7",blockchainRegistrationTxHash:txHash});
+  const journal=db.prepare("SELECT state,txHash,blockNumber,logIndex FROM blockchain_operation_journals WHERE operationId=?").get(id);
+  assert.deepEqual(journal,{state:"APPLIED",txHash,blockNumber:91,logIndex:2});
+  const phases=db.prepare("SELECT phase,COUNT(*) AS n FROM blockchain_operation_effect_rows e JOIN blockchain_operation_journals j ON j.id=e.journalId WHERE j.operationId=? GROUP BY phase").all(id);
+  assert.deepEqual(phases,[{phase:"CONFIRMATION",n:2},{phase:"INTENT",n:1},{phase:"SUBMISSION",n:1}]);
+});
+
+test("reverted receipt records failure effects and leaves project unconfirmed", async (t) => {
+  const db=fixture(), {chain,txHash}=receiptChain({success:false,eventPresent:false}), running=await start(db,chain);
+  t.after(async()=>{await new Promise(resolve=>running.server.close(resolve));db.close();});
+  const intent=await createRegistration(running.base), id=intent.transaction.operationId;
+  const submitted=await post(running.base,`/api/blockchain/operations/${id}/submitted`,{txHash});
+  assert.equal(submitted.status,200);
+  const response=await post(running.base,`/api/blockchain/operations/${id}/confirm`,{txHash});
+  assert.equal(response.status,409);
+  assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=?").get(id).status,"FAILED");
+  assert.equal(db.prepare("SELECT blockchainRegistrationStatus FROM projects WHERE id=7").get().blockchainRegistrationStatus,"FAILED");
+  const journal=db.prepare("SELECT state FROM blockchain_operation_journals WHERE operationId=?").get(id);
+  assert.equal(journal.state,"APPLIED");
+  const failureRows=db.prepare("SELECT COUNT(*) AS n FROM blockchain_operation_effect_rows e JOIN blockchain_operation_journals j ON j.id=e.journalId WHERE j.operationId=? AND e.phase='FAILURE'").get(id).n;
+  assert.equal(failureRows,2);
+});
