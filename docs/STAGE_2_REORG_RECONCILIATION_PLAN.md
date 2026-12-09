@@ -241,3 +241,19 @@ Implement the journal infrastructure and tests first, then integrate **PROJECT_R
 - an injected failure proving journal rows, project changes and operation status roll back atomically.
 
 Do not enable automatic reorg reversal for any operation type until that type's full lifecycle and dependency tests pass. Other operation types remain fail-closed and quarantined.
+
+## 8. Current implementation checkpoint (9 December 2026)
+
+The following parts of this plan are now implemented on `hardening/stage-3-operation-effect-journal`:
+
+- A versioned operation-effect journal stores ordered before/after row images, field masks, hashes, phase, receipt coordinates and dependency groups.
+- Lifecycle capture now covers project registration, project verification, issuance, marketplace transfers and retirements. Issuance-cap, role-update, platform-control and holder-approval operations capture their operation lifecycle metadata.
+- Marketplace transfer capture includes seller/buyer portfolio changes, possible portfolio deletion, available-credit changes, both trade rows and the holder-signed seller notification.
+- Retirement capture includes request references, portfolio changes, retirement ledger insertion, project retired-credit/status changes and request completion.
+- The indexer now quarantines all confirmed CarbonChain operations on the affected chain above the common ancestor, not only operations represented by ERC-1155 transfer events. Legacy operations without a journal are also quarantined when their chain/receipt coordinates identify them as affected.
+- Reorg quarantine preserves the indexer cursor and existing block/event history. Affected operations are marked `REORG_REVIEW_REQUIRED` and incidents retain operation IDs/types when available.
+- A read-only `PLAN_ONLY` recovery planner validates journal identity, schema, receipt coordinates, common-ancestor boundary, contiguous effect sequences, allowlisted fields, image hashes, current after-images and later dependency conflicts. It simulates reverse canonical order but performs no writes.
+
+**Important remaining boundary:** there is still no transactional restore executor or canonical replay engine. The indexer deliberately stops and quarantines when app-managed operations are affected. Do not advance the cursor, reverse business rows, enable blockchain, deploy or merge until the executor/replay path and end-to-end reorg tests are complete.
+
+The in-memory test suite covers the journal planner and reorg quarantine, including non-transfer and legacy operations. It does not replace a migration test against a separately copied version of the user's actual Windows SQLite database.
