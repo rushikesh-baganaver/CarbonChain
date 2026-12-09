@@ -124,7 +124,24 @@ async function executeReorgRecovery(db, options = {}) {
       throw new Error("Recovery execution aborted because the recovery plan changed.");
     }
 
-    for (const step of freshPlan.steps) applyStep(db, step);
+    // Keep the operation row as the durable transaction/audit anchor. Reversing
+    // its submission fields would erase txHash/chain coordinates and make later
+    // canonical re-inclusion detection impossible. Validate the live coordinates,
+    // then reverse only the associated business projections.
+    for (const operation of freshPlan.operationOrder) {
+      const row = db.prepare("SELECT status,txHash,chainId,blockNumber,logIndex FROM blockchain_operations WHERE id=?")
+        .get(operation.operationId);
+      if (!row || row.status !== "REORG_REVIEW_REQUIRED" ||
+          String(row.txHash || "").toLowerCase() !== operation.txHash.toLowerCase() ||
+          Number(row.chainId) !== Number(chainId) ||
+          Number(row.blockNumber) !== Number(operation.blockNumber) ||
+          Number(row.logIndex) !== Number(operation.logIndex)) {
+        throw new Error("Recovery execution aborted because the operation audit anchor or receipt coordinates changed.");
+      }
+    }
+    for (const step of freshPlan.steps) {
+      if (step.tableName !== "blockchain_operations") applyStep(db, step);
+    }
 
     const mark = db.prepare(
       "UPDATE blockchain_operations SET status='REORG_REVERSED',errorMessage=?,updatedAt=CURRENT_TIMESTAMP WHERE id=?"
