@@ -118,13 +118,16 @@ function buildReorgRecoveryPlan(db, options = {}) {
   const operationIds = options.operationIds;
   const chainId = Number(options.chainId);
   const contractAddress = String(options.contractAddress || "");
+  const ancestorBlock = Number(options.ancestorBlock);
   if (!Array.isArray(operationIds) || !operationIds.length ||
       operationIds.some(id => !Number.isSafeInteger(Number(id)) || Number(id) <= 0) ||
       new Set(operationIds.map(Number)).size !== operationIds.length) {
     throw new Error("Recovery plan requires a non-empty, unique list of valid operation IDs.");
   }
-  if (!Number.isSafeInteger(chainId) || chainId <= 0 || !/^0x[0-9a-f]{40}$/i.test(contractAddress)) {
-    throw new Error("Recovery plan requires a valid chain ID and contract address.");
+  if (!Number.isSafeInteger(chainId) || chainId <= 0 ||
+      !Number.isSafeInteger(ancestorBlock) || ancestorBlock < 0 ||
+      !/^0x[0-9a-f]{40}$/i.test(contractAddress)) {
+    throw new Error("Recovery plan requires a valid chain ID, contract address and ancestor block.");
   }
 
   const ids = operationIds.map(Number);
@@ -151,12 +154,15 @@ function buildReorgRecoveryPlan(db, options = {}) {
     }
     if (!header.txHash || header.blockNumber === null || header.logIndex === null ||
         !Number.isSafeInteger(Number(header.blockNumber)) ||
-        !Number.isSafeInteger(Number(header.logIndex))) {
-      throw new Error("Recovery plan rejected a journal without complete receipt coordinates.");
+        !Number.isSafeInteger(Number(header.logIndex)) ||
+        Number(header.blockNumber) <= ancestorBlock) {
+      throw new Error("Recovery plan rejected a journal without valid receipt coordinates above the common ancestor.");
     }
     if (operation.operationType !== header.operationType ||
         String(operation.txHash || "").toLowerCase() !== String(header.txHash).toLowerCase() ||
         Number(operation.chainId) !== chainId ||
+        Number(operation.blockNumber) !== Number(header.blockNumber) ||
+        Number(operation.logIndex) !== Number(header.logIndex) ||
         !["CONFIRMED", "REORG_REVIEW_REQUIRED"].includes(operation.status)) {
       throw new Error("Recovery plan rejected an operation/header identity or status mismatch.");
     }
@@ -204,6 +210,10 @@ function buildReorgRecoveryPlan(db, options = {}) {
       "SELECT * FROM blockchain_operation_effect_rows WHERE journalId=? ORDER BY sequence DESC"
     ).all(header.id);
     if (!effects.length) throw new Error("Recovery plan rejected an operation with an empty effect journal.");
+    const sequences = effects.map(effect => Number(effect.sequence)).sort((a, b) => a - b);
+    if (sequences.some((sequence, index) => sequence !== index + 1)) {
+      throw new Error("Recovery plan rejected a journal with missing or non-contiguous effect sequence numbers.");
+    }
 
     for (const effect of effects) {
       const { rowKey, fields, before, after } = validateEffect(effect);
