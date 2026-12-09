@@ -65,6 +65,8 @@ This branch implements lifecycle journal capture for project registration, proje
 - Hardened indexer reorganisation quarantine to include all confirmed CarbonChain operations on the affected chain above the common ancestor, including operations without ERC-1155 transfer logs and legacy operations without journal headers. The indexer preserves its cursor and block/event history when any managed operation requires review.
 - Added recovery-planner tests for clean reverse ordering, dependent-operation conflicts, later-operation conflicts, tampered journal hashes, missing journals and common-ancestor boundaries.
 - Added indexer tests proving non-transfer and legacy confirmed operations are quarantined even when no transfer event was indexed.
+- Extended reorg quarantine to reverted-receipt operations whose receipt blocks are removed. Reverted receipts without a canonical event log index are quarantined for manual review; the recovery planner rejects incomplete coordinates rather than guessing an execution order.
+- Delegated transfer and retirement intent journals also record the required Master Admin role and holder/operator approval dependency groups. A later canonical delegated operation therefore blocks unsafe reversal of the permission/approval operation it depended on.
 - Added the Stage 3 branch to the CI push trigger and included backend syntax checking and the complete backend test suite in application checks.
 
 ## Deliberate limits
