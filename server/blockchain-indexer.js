@@ -73,7 +73,7 @@ function rollback(db, chainId, address, ancestor) {
         OR (j.chainId=? AND j.blockNumber>?)
         OR (o.chainId IS NULL AND o.blockNumber>?)
       )
-    ORDER BY blockNumber DESC,o.id DESC
+    ORDER BY COALESCE(j.blockNumber,o.blockNumber) DESC,o.id DESC
   `).all(chainId,ancestor,ancestor,chainId,ancestor,ancestor);
 
   if (managedEvents.length || managedOperations.length) {
