@@ -96,6 +96,10 @@ GitHub Actions run #376 (`48362122951`) for commit `8f1e6aeef34e6f026ab66f5a1fe8
 GitHub Actions run #381 (`48362977723`) for commit `41161154351179b09a961bc2697ec47241390906` also completed successfully.
 
 GitHub Actions run #385 (`48363945130`) for commit `64433f01e60f814f2a27f44e4bb5707c177888ad` completed successfully. All three jobs passed, including the backend test suite executed in the backend syntax-check step, Oracle unit tests, Solidity compilation, and contract governance/lifecycle tests. All three jobs passed:
+GitHub Actions run #438 (`48371892758`) for commit `3bb77aa7cd033bf65b41c43d85111b4621db0626` passed all three jobs after delegated role/approval dependency coverage was added.
+
+GitHub Actions run #447 (`48372417976`) for commit `fbbe98462654b7fdc96d82a0dce645f9d8843988` also passed all three jobs. This run includes the read-only recovery planner's complete lifecycle checks and the expanded planner conflict/rollback test suite.
+
 - `application-checks`: backend dependency installation, backend JavaScript syntax check, frontend dependency installation, frontend build, and the configured backend test command.
 - `python-oracle-tests`: Oracle unit tests.
 - `blockchain-contract-tests`: blockchain dependency installation, Solidity compilation, and contract governance/lifecycle tests.
