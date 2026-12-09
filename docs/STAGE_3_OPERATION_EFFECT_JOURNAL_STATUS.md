@@ -9,7 +9,8 @@ This branch implements the first infrastructure slice of the Stage 3 reorganisat
 - Added `blockchain_operation_journals`, a versioned journal header keyed uniquely to a blockchain operation.
 - Added `blockchain_operation_effect_rows`, storing ordered, typed, phase-specific before/after images, field masks, hashes, and dependency groups.
 - Added a strict initial table/column allowlist. Journal payloads are data and are not used to construct SQL identifiers.
-- Added journal helper tests for versioning, row images, allowlist rejection, and receipt-coordinate recording.
+- Added journal helper tests for versioning, row images, allowlist rejection, receipt-coordinate recording, and transaction rollback.
+- Added a database-level lifecycle integration test that exercises the registration journal's intent, submission, and confirmation phases against an in-memory SQLite schema. It also checks atomic rollback when a confirmation write fails. This test exercises the journal/database contract; it does not invoke the Express route or mock a real chain receipt.
 - Integrated journal capture for the `PROJECT_REGISTRATION` lifecycle:
   - Intent preparation: operation creation and project pending fields are written with the intent effect in one SQLite transaction.
   - Submission: operation submission metadata is journaled atomically.
@@ -28,7 +29,7 @@ This branch implements the first infrastructure slice of the Stage 3 reorganisat
 
 ## Required next work
 
-1. Add route-level integration tests for registration intent, submission, successful receipt, reverted receipt, and injected transaction failure.
+1. Add Express route-level tests for registration intent, submission, successful receipt, and reverted receipt, including authorization and injected database failures.
 2. Verify the schema migration against an isolated copy of the existing SQLite database.
 3. Extend journal capture operation-by-operation only after mapping each complete lifecycle and dependency set.
 4. Implement compare-before-restore and dependency-aware recovery only after those operation types have complete tests.
@@ -36,4 +37,4 @@ This branch implements the first infrastructure slice of the Stage 3 reorganisat
 
 ## Verification status
 
-Code and test files have been committed to the isolated branch. A successful CI run has not yet been observed for this Stage 3 head. Do not treat this work as production-ready or as permission to enable blockchain.
+The new database-level integration test and helper tests are committed to the isolated branch. GitHub Actions did not return a workflow run for the latest push when checked, so a successful CI run has not been observed. The tests have not been executed locally in this environment. Do not treat this work as production-ready or as permission to enable blockchain.
