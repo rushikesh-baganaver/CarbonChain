@@ -61,6 +61,7 @@ test("executor restores app rows atomically and retains operation and journal au
     assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE id=10").get().creditsOwned,90);
     assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=1").get().status,"REORG_REVERSED");
     assert.equal(db.prepare("SELECT state FROM blockchain_operation_journals WHERE operationId=1").get().state,"REVERSED");
+    assert.equal(db.prepare("SELECT status FROM blockchain_reorg_incidents WHERE txHash=?").get(TX).status,"RECOVERED");
     assert.equal(db.prepare("SELECT COUNT(*) n FROM blockchain_operation_effect_rows").get().n,4);
   } finally { db.close(); }
 });
