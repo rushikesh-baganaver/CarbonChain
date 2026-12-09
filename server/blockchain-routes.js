@@ -2,7 +2,9 @@ const crypto = require("crypto");
 const chain = require("./blockchain");
 const operationJournal = require("./blockchain-operation-journal");
 
-function mountBlockchainRoutes(app, db, requireAuth, requireRole) {
+function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride = null) {
+  // Optional chain adapter is a test seam; production callers continue using the real module.
+  const chain = chainOverride || require('./blockchain');
   const addColumn = (table, column, definition) => {
     const columns = db.prepare("PRAGMA table_info(" + table + ")").all();
     if (!columns.some((c) => c.name === column)) db.prepare("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition).run();
