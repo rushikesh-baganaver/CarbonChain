@@ -94,7 +94,11 @@ test("builds a read-only reverse-order plan and preserves the operation audit an
     assert.equal(result.mode, "PLAN_ONLY");
     assert.equal(result.safeToPlan, true);
     assert.equal(result.writesPerformed, false);
+    assert.equal(result.automaticApplyEnabled, false);
+    assert.equal(result.canonicalityProofRequired, true);
+    assert.equal(result.ancestorBlock, 100);
     assert.equal(result.effectCount, 4);
+    assert.equal(result.preservedAuditEffectCount, 1);
     assert.equal(result.steps[0].tableName, "blockchain_operations");
     assert.equal(result.steps[0].action, "RESTORE_BEFORE_IMAGE");
     assert.equal(result.steps.at(-1).tableName, "blockchain_operations");
