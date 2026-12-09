@@ -7,7 +7,7 @@ const TABLE_COLUMNS = Object.freeze({
     "blockchainRegistrationBlockNumber", "blockchainRegistrationLogIndex", "blockchainTokenId",
     "blockchainChainId", "blockchainContractAddress", "status", "blockchainVerificationStatus",
     "blockchainVerificationHash", "blockchainVerificationTxHash", "blockchainVerificationBlockNumber",
-    "blockchainVerificationLogIndex", "tokenizedCredits"
+    "blockchainVerificationLogIndex", "tokenizedCredits", "retiredCredits", "issuedCredits"
   ]),
   blockchain_operations: new Set([
     "id", "status", "txHash", "chainId", "blockNumber", "logIndex", "errorMessage", "updatedAt"
@@ -17,7 +17,20 @@ const TABLE_COLUMNS = Object.freeze({
     "onchainTokenId", "chainId", "contractAddress", "issuanceTxHash"
   ]),
   credit_price_history: new Set(["id", "tokenId", "oldPrice", "newPrice", "changedBy", "reason"]),
-  portfolio: new Set(["id", "userId", "tokenId", "creditsOwned", "totalSpent"])
+  portfolio: new Set(["id", "userId", "tokenId", "creditsOwned", "totalSpent"]),
+  retirement_requests: new Set([
+    "id", "projectId", "userId", "tokenId", "credits", "status", "blockchainStatus",
+    "retirementReference", "onchainReference", "retirementTxHash", "retirementChainId", "retirementBlockNumber"
+  ]),
+  retirements: new Set([
+    "id", "projectId", "userId", "tokenId", "credits", "amount", "reason", "retirementReference",
+    "retiredAt", "onchainReference", "txHash", "chainId", "blockNumber", "logIndex", "contractAddress"
+  ]),
+  trades: new Set([
+    "id", "userId", "tokenId", "credits", "pricePerCredit", "totalAmount", "estimatedValue",
+    "type", "paymentStatus", "txHash", "chainId"
+  ]),
+  notifications: new Set(["id", "userId", "projectId", "tokenId", "type", "title", "message"])
 });
 const PHASES = new Set(["INTENT", "SUBMISSION", "CONFIRMATION", "FAILURE"]);
 
