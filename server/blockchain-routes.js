@@ -48,10 +48,27 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       .run(type,userId,wallet,JSON.stringify(payload),projectId,tokenId,quantity);
     return db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(r.lastInsertRowid);
   };
+  const operationDependencyGroup = operation => {
+    const payload = payloadFor(operation);
+    if (["PROJECT_REGISTRATION","PROJECT_VERIFICATION","ISSUANCE_CAP","ISSUANCE"].includes(operation.operationType) && operation.projectId) {
+      return "PROJECT:" + operation.projectId;
+    }
+    if (operation.operationType === "MARKET_TRANSFER" && operation.tokenId) return "TOKEN:" + operation.tokenId;
+    if (operation.operationType === "RETIREMENT" && payload.requestId) return "RETIREMENT_REQUEST:" + payload.requestId;
+    if (operation.operationType === "ROLE_UPDATE" && payload.targetAddress && payload.role) {
+      return "ROLE:" + payload.targetAddress.toLowerCase() + ":" + payload.role;
+    }
+    if (operation.operationType === "PLATFORM_CONTROL") return "PLATFORM_CONTROL";
+    if (operation.operationType === "APPROVAL" && payload.holderAddress && payload.operatorAddress) {
+      return "APPROVAL:" + payload.holderAddress.toLowerCase() + ":" + payload.operatorAddress.toLowerCase();
+    }
+    return null;
+  };
   const journalOperationIntent = (operation, metadata = {}) => operationJournal.recordEffect(db, operation, {
     phase: "INTENT", tableName: "blockchain_operations", rowKey: { id: operation.id },
     fields: { status: true, txHash: true, chainId: true, updatedAt: true },
-    before: null, after: operation, effectKind: "INSERT", metadata
+    before: null, after: operation, effectKind: "INSERT",
+    dependencyGroup: operationDependencyGroup(operation), metadata
   });
   const envelope = (op,data) => ({operationId:op.id,operationType:op.operationType,chainId:chain.config().chainId,from:op.walletAddress,to:chain.config().contractAddress,data,value:"0x0"});
   const positiveInteger = (v,label) => { const n=Number(v); if(!Number.isSafeInteger(n)||n<=0)throw new Error(label+" must be a positive whole number of credits."); return n; };
@@ -148,7 +165,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       if(enabled&&!["admin","reviewer","master_admin"].includes(target.role))return res.status(403).json({message:"Only Admins, Reviewers or the Master Admin can receive delegated blockchain operational roles. Revocation remains available for former staff."});
       const targetWallet=walletFor(targetId);if(!targetWallet)return res.status(409).json({message:"Target user must verify a wallet first."});
       const data=chain.encodeRoleUpdate(targetWallet.address,role,enabled);
-      const op=db.transaction(()=>{const created=saveOp("ROLE_UPDATE",req.user.id,wallet.address,{targetId,targetAddress:targetWallet.address,role,enabled,data});operationJournal.recordEffect(db,created,{phase:"INTENT",tableName:"blockchain_operations",rowKey:{id:created.id},fields:{status:true,txHash:true,chainId:true,updatedAt:true},before:null,after:created,effectKind:"INSERT",metadata:{chainId:ready.chainId,contractAddress:ready.cfg.contractAddress}});return created;})();
+      const op=db.transaction(()=>{const created=saveOp("ROLE_UPDATE",req.user.id,wallet.address,{targetId,targetAddress:targetWallet.address,role,enabled,data});operationJournal.recordEffect(db,created,{phase:"INTENT",tableName:"blockchain_operations",rowKey:{id:created.id},fields:{status:true,txHash:true,chainId:true,updatedAt:true},before:null,after:created,effectKind:"INSERT",dependencyGroup:operationDependencyGroup(created),metadata:{chainId:ready.chainId,contractAddress:ready.cfg.contractAddress}});return created;})();
       res.status(201).json({target,transaction:envelope(op,data)});
     }catch(e){res.status(400).json({message:e.message});}
   });
@@ -157,7 +174,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       const {wallet,ready}=await masterWallet(req.user.id),action=String(req.body.action||"");
       if(!["pause","unpause"].includes(action))return res.status(400).json({message:"Action must be pause or unpause."});
       const data=chain.iface.encodeFunctionData(action==="pause"?"pausePlatform":"unpausePlatform",[]);
-      const op=db.transaction(()=>{const created=saveOp("PLATFORM_CONTROL",req.user.id,wallet.address,{action,data});operationJournal.recordEffect(db,created,{phase:"INTENT",tableName:"blockchain_operations",rowKey:{id:created.id},fields:{status:true,txHash:true,chainId:true,updatedAt:true},before:null,after:created,effectKind:"INSERT",metadata:{chainId:ready.chainId,contractAddress:ready.cfg.contractAddress}});return created;})();
+      const op=db.transaction(()=>{const created=saveOp("PLATFORM_CONTROL",req.user.id,wallet.address,{action,data});operationJournal.recordEffect(db,created,{phase:"INTENT",tableName:"blockchain_operations",rowKey:{id:created.id},fields:{status:true,txHash:true,chainId:true,updatedAt:true},before:null,after:created,effectKind:"INSERT",dependencyGroup:operationDependencyGroup(created),metadata:{chainId:ready.chainId,contractAddress:ready.cfg.contractAddress}});return created;})();
       res.status(201).json({transaction:envelope(op,data),paused:ready.paused});
     }catch(e){res.status(400).json({message:e.message});}
   });
@@ -253,7 +270,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
           phase:"INTENT",tableName:"blockchain_operations",rowKey:{id:created.id},
           fields:{status:true,txHash:true,chainId:true,updatedAt:true},
           before:null,after:created,effectKind:"INSERT",
-          metadata:{chainId:ready.chainId,contractAddress:ready.cfg.contractAddress}
+          dependencyGroup:operationDependencyGroup(created),metadata:{chainId:ready.chainId,contractAddress:ready.cfg.contractAddress}
         });
         return created;
       })();
@@ -279,7 +296,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
       const tokenId="CC-"+id+"-"+Date.now(),data=chain.encodeIssuance(seller.address,onchainTokenId,credits);
       const op=db.transaction(()=>{
         const created=saveOp("ISSUANCE",req.user.id,issuer.address,{projectId:id,sellerId,recipient:seller.address,tokenId,onchainTokenId,credits,price,data},id,tokenId,credits);
-        operationJournal.recordEffect(db,created,{phase:"INTENT",tableName:"blockchain_operations",rowKey:{id:created.id},fields:{status:true,txHash:true,chainId:true,updatedAt:true},before:null,after:created,effectKind:"INSERT",metadata:{chainId:ready.chainId,contractAddress:ready.cfg.contractAddress}});
+        operationJournal.recordEffect(db,created,{phase:"INTENT",tableName:"blockchain_operations",rowKey:{id:created.id},fields:{status:true,txHash:true,chainId:true,updatedAt:true},before:null,after:created,effectKind:"INSERT",dependencyGroup:operationDependencyGroup(created),metadata:{chainId:ready.chainId,contractAddress:ready.cfg.contractAddress}});
         return created;
       })();
       res.status(201).json({message:"Submit this transaction from the delegated issuer wallet. The database balance is created only after receipt verification.",tokenId,transaction:envelope(op,data)});
@@ -320,7 +337,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
     try{
       const holder=walletFor(req.user.id);if(!holder)throw new Error("Verify the holder wallet first.");
       const operatorAddress=chain.normalizeAddress(req.body.operatorAddress),approved=req.body.approved!==false;
-      const data=chain.encodeApproval(operatorAddress,approved),op=db.transaction(()=>{const created=saveOp("APPROVAL",req.user.id,holder.address,{holderAddress:holder.address,operatorAddress,approved,data});operationJournal.recordEffect(db,created,{phase:"INTENT",tableName:"blockchain_operations",rowKey:{id:created.id},fields:{status:true,txHash:true,chainId:true,updatedAt:true},before:null,after:created,effectKind:"INSERT"});return created;})();
+      const data=chain.encodeApproval(operatorAddress,approved),op=db.transaction(()=>{const created=saveOp("APPROVAL",req.user.id,holder.address,{holderAddress:holder.address,operatorAddress,approved,data});operationJournal.recordEffect(db,created,{phase:"INTENT",tableName:"blockchain_operations",rowKey:{id:created.id},fields:{status:true,txHash:true,chainId:true,updatedAt:true},before:null,after:created,effectKind:"INSERT",dependencyGroup:operationDependencyGroup(created)});return created;})();
       res.status(201).json({transaction:envelope(op,data),message:approved?"Submit this approval transaction from the holder wallet.":"Submit this revocation transaction from the holder wallet."});
     }catch(e){res.status(400).json({message:e.message});}
   });
