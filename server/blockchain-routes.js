@@ -609,17 +609,17 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
           if(db.prepare("SELECT id FROM carbon_credits WHERE tokenId=? OR onchainTokenId=?").get(p.tokenId,p.onchainTokenId))throw new Error("This project already has a credit batch.");
           const creditInsert=db.prepare("INSERT INTO carbon_credits (projectId,tokenId,totalCredits,availableCredits,pricePerCredit,status,onchainTokenId,chainId,contractAddress,issuanceTxHash) VALUES (?,?,?,?,?,'Available',?,?,?,?)").run(p.projectId,p.tokenId,p.credits,p.credits,p.price,p.onchainTokenId,verified.chainId,verified.contractAddress,txHash);
           const creditRow=db.prepare("SELECT * FROM carbon_credits WHERE id=?").get(creditInsert.lastInsertRowid);
-          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"carbon_credits",rowKey:{id:creditRow.id},fields:{projectId:true,tokenId:true,totalCredits:true,availableCredits:true,pricePerCredit:true,status:true,onchainTokenId:true,chainId:true,contractAddress:true,issuanceTxHash:true},before:null,after:creditRow,effectKind:"INSERT",dependencyGroup:"ISSUANCE:"+op.id});
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"carbon_credits",rowKey:{id:creditRow.id},fields:{projectId:true,tokenId:true,totalCredits:true,availableCredits:true,pricePerCredit:true,status:true,onchainTokenId:true,chainId:true,contractAddress:true,issuanceTxHash:true},before:null,after:creditRow,effectKind:"INSERT",dependencyGroup:"TOKEN:"+op.tokenId});
           const priceInsert=db.prepare("INSERT INTO credit_price_history (tokenId,oldPrice,newPrice,changedBy,reason) VALUES (?,?,?,?,?)").run(p.tokenId,0,p.price,op.requestedBy,"Initial price after confirmed on-chain issuance");
           const priceRow=db.prepare("SELECT * FROM credit_price_history WHERE id=?").get(priceInsert.lastInsertRowid);
-          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"credit_price_history",rowKey:{id:priceRow.id},fields:{tokenId:true,oldPrice:true,newPrice:true,changedBy:true,reason:true},before:null,after:priceRow,effectKind:"INSERT",dependencyGroup:"ISSUANCE:"+op.id});
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"credit_price_history",rowKey:{id:priceRow.id},fields:{tokenId:true,oldPrice:true,newPrice:true,changedBy:true,reason:true},before:null,after:priceRow,effectKind:"INSERT",dependencyGroup:"PRICE:"+op.tokenId});
           const portfolioInsert=db.prepare("INSERT INTO portfolio (userId,tokenId,creditsOwned,totalSpent) VALUES (?,?,?,0)").run(p.sellerId,p.tokenId,p.credits);
           const portfolioRow=db.prepare("SELECT * FROM portfolio WHERE id=?").get(portfolioInsert.lastInsertRowid);
-          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:portfolioRow.id},fields:{userId:true,tokenId:true,creditsOwned:true,totalSpent:true},before:null,after:portfolioRow,effectKind:"INSERT",dependencyGroup:"ISSUANCE:"+op.id});
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:portfolioRow.id},fields:{userId:true,tokenId:true,creditsOwned:true,totalSpent:true},before:null,after:portfolioRow,effectKind:"INSERT",dependencyGroup:"PORTFOLIO:"+p.sellerId+":"+op.tokenId});
           const beforeProject=db.prepare("SELECT * FROM projects WHERE id=?").get(p.projectId);
           db.prepare("UPDATE projects SET status='Tokenized',tokenizedCredits=? WHERE id=?").run(p.credits,p.projectId);
           const afterProject=db.prepare("SELECT * FROM projects WHERE id=?").get(p.projectId);
-          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"projects",rowKey:{id:p.projectId},fields:{status:true,tokenizedCredits:true},before:beforeProject,after:afterProject,dependencyGroup:"ISSUANCE:"+op.id});
+          operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"projects",rowKey:{id:p.projectId},fields:{status:true,tokenizedCredits:true},before:beforeProject,after:afterProject,dependencyGroup:"PROJECT:"+p.projectId});
           const beforeOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);updateOp(ev);
           const afterOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
           operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"blockchain_operations",rowKey:{id:op.id},fields:{status:true,txHash:true,chainId:true,blockNumber:true,logIndex:true,updatedAt:true},before:beforeOp,after:afterOp});
@@ -627,19 +627,21 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
         }else if(op.operationType==="MARKET_TRANSFER"){
           const ev=event(verified,"TransferSingle",a=>a.from.toLowerCase()===p.sellerAddress.toLowerCase()&&a.to.toLowerCase()===p.buyerAddress.toLowerCase()&&a.id===BigInt(p.onchainTokenId)&&a.value===BigInt(op.quantity));
           if(!ev)throw new Error("Expected ERC-1155 TransferSingle event not found.");
-          const dependency="TOKEN:"+op.tokenId;
+          const tokenDependency="TOKEN:"+op.tokenId;
+          const sellerDependency="PORTFOLIO:"+p.sellerId+":"+op.tokenId;
+          const buyerDependency="PORTFOLIO:"+p.buyerId+":"+op.tokenId;
           const seller=db.prepare("SELECT * FROM portfolio WHERE userId=? AND tokenId=?").get(p.sellerId,op.tokenId);
           if(!seller||Number(seller.creditsOwned)<Number(op.quantity))throw new Error("Seller database balance is insufficient.");
           const sellerBefore=seller;
           db.prepare("UPDATE portfolio SET creditsOwned=creditsOwned-? WHERE id=?").run(op.quantity,seller.id);
           const sellerAfterUpdate=db.prepare("SELECT * FROM portfolio WHERE id=?").get(seller.id);
           operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:seller.id},
-            fields:{creditsOwned:true},before:sellerBefore,after:sellerAfterUpdate,dependencyGroup:dependency});
+            fields:{creditsOwned:true},before:sellerBefore,after:sellerAfterUpdate,dependencyGroup:sellerDependency});
           if(Number(sellerAfterUpdate.creditsOwned)<=0){
             db.prepare("DELETE FROM portfolio WHERE id=? AND creditsOwned<=0").run(seller.id);
             operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:seller.id},
               fields:{id:true,userId:true,tokenId:true,creditsOwned:true,totalSpent:true},
-              before:sellerAfterUpdate,after:null,effectKind:"DELETE",dependencyGroup:dependency});
+              before:sellerAfterUpdate,after:null,effectKind:"DELETE",dependencyGroup:buyerDependency});
           }
           const buyer=db.prepare("SELECT * FROM portfolio WHERE userId=? AND tokenId=?").get(p.buyerId,op.tokenId);
           const total=Number(op.quantity)*Number(p.price);
@@ -647,14 +649,14 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
             db.prepare("UPDATE portfolio SET creditsOwned=creditsOwned+? WHERE id=?").run(op.quantity,buyer.id);
             const buyerAfter=db.prepare("SELECT * FROM portfolio WHERE id=?").get(buyer.id);
             operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:buyer.id},
-              fields:{creditsOwned:true},before:buyer,after:buyerAfter,dependencyGroup:dependency});
+              fields:{creditsOwned:true},before:buyer,after:buyerAfter,dependencyGroup:tokenDependency});
           }else{
             const buyerId=db.prepare("INSERT INTO portfolio (userId,tokenId,creditsOwned,totalSpent) VALUES (?,?,?,?)")
               .run(p.buyerId,op.tokenId,op.quantity,total).lastInsertRowid;
             const buyerAfter=db.prepare("SELECT * FROM portfolio WHERE id=?").get(buyerId);
             operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"portfolio",rowKey:{id:buyerId},
               fields:{id:true,userId:true,tokenId:true,creditsOwned:true,totalSpent:true},
-              before:null,after:buyerAfter,effectKind:"INSERT",dependencyGroup:dependency});
+              before:null,after:buyerAfter,effectKind:"INSERT",dependencyGroup:portfolioDependency});
           }
           const creditBefore=db.prepare("SELECT * FROM carbon_credits WHERE tokenId=?").get(op.tokenId);
           if(!creditBefore)throw new Error("Credit batch disappeared before marketplace reconciliation.");
@@ -681,7 +683,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
           const afterOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
           operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"blockchain_operations",rowKey:{id:op.id},
             fields:{status:true,txHash:true,chainId:true,blockNumber:true,logIndex:true,updatedAt:true},
-            before:beforeOp,after:afterOp,dependencyGroup:dependency});
+            before:beforeOp,after:afterOp});
           operationJournal.setReceiptMetadata(db,op.id,{chainId:verified.chainId,contractAddress:verified.contractAddress,
             txHash,blockNumber:verified.receipt.blockNumber,logIndex:ev.logIndex},"APPLIED");
         }else if(op.operationType==="RETIREMENT"){
@@ -690,6 +692,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
           const request=db.prepare("SELECT * FROM retirement_requests WHERE id=?").get(p.requestId);
           if(!request||request.blockchainStatus!=="AWAITING_HOLDER_TRANSACTION")throw new Error("Retirement request is no longer awaiting an on-chain transaction.");
           const dependency="RETIREMENT_REQUEST:"+request.id;
+          const portfolioDependency="PORTFOLIO:"+request.userId+":"+request.tokenId;
           const holding=db.prepare("SELECT * FROM portfolio WHERE userId=? AND tokenId=?").get(request.userId,request.tokenId);
           if(!holding||Number(holding.creditsOwned)<Number(request.credits))throw new Error("Portfolio balance is insufficient.");
           db.prepare("UPDATE portfolio SET creditsOwned=creditsOwned-? WHERE id=?").run(request.credits,holding.id);
@@ -731,7 +734,7 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
           const afterOp=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(op.id);
           operationJournal.recordEffect(db,op,{phase:"CONFIRMATION",tableName:"blockchain_operations",rowKey:{id:op.id},
             fields:{status:true,txHash:true,chainId:true,blockNumber:true,logIndex:true,updatedAt:true},
-            before:beforeOp,after:afterOp,dependencyGroup:dependency});
+            before:beforeOp,after:afterOp});
           operationJournal.setReceiptMetadata(db,op.id,{chainId:verified.chainId,contractAddress:verified.contractAddress,
             txHash,blockNumber:verified.receipt.blockNumber,logIndex:ev.logIndex},"APPLIED");
         }else throw new Error("This operation type is not supported by the confirmation endpoint.");
