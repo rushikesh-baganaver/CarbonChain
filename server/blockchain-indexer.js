@@ -81,6 +81,9 @@ async function quarantineReincludedOperations(db, provider, context) {
     createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(chainId,contractAddress,txHash,blockNumber)
   )`).run();
+  const incidentColumns = new Set(db.prepare("PRAGMA table_info(blockchain_reorg_incidents)").all().map(column => column.name));
+  if (!incidentColumns.has("operationId")) db.exec("ALTER TABLE blockchain_reorg_incidents ADD COLUMN operationId INTEGER");
+  if (!incidentColumns.has("operationType")) db.exec("ALTER TABLE blockchain_reorg_incidents ADD COLUMN operationType TEXT");
   const operations = db.prepare(`
     SELECT id,operationType,txHash,blockNumber FROM blockchain_operations
     WHERE status='REORG_REVERSED' AND chainId=?
