@@ -233,6 +233,14 @@ function buildReorgRecoveryPlan(db, options = {}) {
       "SELECT * FROM blockchain_operation_effect_rows WHERE journalId=? ORDER BY sequence DESC"
     ).all(header.id);
     if (!effects.length) throw new Error("Recovery plan rejected an operation with an empty effect journal.");
+    const hasLifecycleEffect = (phase, kind) => effects.some(effect =>
+      effect.tableName === "blockchain_operations" && effect.phase === phase && effect.effectKind === kind
+    );
+    if (!hasLifecycleEffect("INTENT", "INSERT") ||
+        !hasLifecycleEffect("SUBMISSION", "UPDATE") ||
+        !hasLifecycleEffect("CONFIRMATION", "UPDATE")) {
+      throw new Error("Recovery plan rejected an operation without complete intent, submission and confirmation journaling.");
+    }
     if (!effects.some(effect => typeof effect.dependencyGroup === "string" && effect.dependencyGroup.length > 0)) {
       throw new Error("Recovery plan rejected an operation without dependency-group coverage.");
     }
