@@ -38,7 +38,7 @@ function validateImage(image, fields, label) {
     throw new Error("Recovery plan rejected invalid " + label + " row image.");
   }
   const keys = Object.keys(image).sort();
-  if (stable(keys) !== stable([...fields].sort())) {
+  if (JSON.stringify(keys) !== JSON.stringify([...fields].sort())) {
     throw new Error("Recovery plan rejected a " + label + " image that does not match its field mask.");
   }
 }
@@ -60,7 +60,7 @@ function validateEffect(effect) {
   }
   if (!Array.isArray(fields) || !fields.length || new Set(fields).size !== fields.length ||
       fields.some(field => typeof field !== "string" || !allowed.has(field)) ||
-      stable(fields) !== stable([...fields].sort())) {
+      JSON.stringify(fields) !== JSON.stringify([...fields].sort())) {
     throw new Error("Recovery plan rejected an invalid or non-allowlisted field mask.");
   }
   if (!PHASES.has(effect.phase)) throw new Error("Recovery plan rejected an unsupported effect phase.");
