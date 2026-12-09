@@ -31,11 +31,28 @@ function applyTransfer(db, ctx, item) {
   const key = [ctx.chainId,ctx.contractAddress.toLowerCase(),item.txHash.toLowerCase(),item.logIndex,item.itemIndex].join(":");
   const existingEvent = db.prepare("SELECT id,status FROM blockchain_indexer_events WHERE eventKey=?").get(key);
   if (existingEvent && existingEvent.status !== "REORG_REVERSED") return "DUPLICATE";
-  const managed = db.prepare("SELECT id FROM blockchain_operations WHERE lower(txHash)=lower(?) AND status IN ('CONFIRMED','REORG_REVIEW_REQUIRED','REORG_REVERSED') LIMIT 1").get(item.txHash);
+  const managed = db.prepare("SELECT id,operationType,status FROM blockchain_operations WHERE lower(txHash)=lower(?) AND status IN ('CONFIRMED','REORG_REVIEW_REQUIRED','REORG_REVERSED') LIMIT 1").get(item.txHash);
   const token = db.prepare("SELECT tokenId FROM carbon_credits WHERE onchainTokenId=? AND chainId=? AND lower(contractAddress)=lower(?) LIMIT 1")
     .get(item.tokenId,ctx.chainId,ctx.contractAddress);
   let status = "REVIEW_REQUIRED", fromUserId = null, toUserId = null;
-  if (managed) status = "APP_MANAGED";
+  if (managed && managed.status === "REORG_REVERSED") {
+    // A transaction reappearing after a finalized recovery is a deep-reorg
+    // incident. Do not silently re-apply its event or treat it as external.
+    status = "REVIEW_REQUIRED";
+    db.prepare("UPDATE blockchain_operations SET status='REORG_REVIEW_REQUIRED',errorMessage='Previously reversed transaction reappeared on the canonical chain; manual reconciliation required.' WHERE id=?")
+      .run(managed.id);
+    db.prepare("UPDATE blockchain_operation_journals SET state='QUARANTINED',updatedAt=CURRENT_TIMESTAMP WHERE operationId=? AND state='REVERSED'")
+      .run(managed.id);
+    db.prepare(`CREATE TABLE IF NOT EXISTS blockchain_reorg_incidents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,operationId INTEGER,operationType TEXT,
+      chainId INTEGER NOT NULL,contractAddress TEXT NOT NULL,ancestorBlock INTEGER NOT NULL,
+      txHash TEXT NOT NULL,blockNumber INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'REVIEW_REQUIRED',
+      createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(chainId,contractAddress,txHash,blockNumber)
+    )`).run();
+    db.prepare("INSERT OR IGNORE INTO blockchain_reorg_incidents(operationId,operationType,chainId,contractAddress,ancestorBlock,txHash,blockNumber,status) VALUES(?,?,?,?,?,?,?,'REVIEW_REQUIRED')")
+      .run(managed.id,managed.operationType,ctx.chainId,ctx.contractAddress,item.blockNumber > 0 ? item.blockNumber - 1 : 0,item.txHash,item.blockNumber);
+  } else if (managed) status = "APP_MANAGED";
   else if (token && item.fromAddress.toLowerCase() !== ZERO && item.toAddress.toLowerCase() !== ZERO) {
     const from = db.prepare("SELECT userId FROM blockchain_wallets WHERE lower(address)=lower(?)").get(item.fromAddress);
     const to = db.prepare("SELECT userId FROM blockchain_wallets WHERE lower(address)=lower(?)").get(item.toAddress);
