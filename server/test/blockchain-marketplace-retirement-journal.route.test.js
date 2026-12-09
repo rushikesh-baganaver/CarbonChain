@@ -289,3 +289,74 @@ test("delegated retirement journals request preparation and every confirmed reti
   assert.equal(db.prepare("SELECT retiredCredits FROM projects WHERE id=7").get().retiredCredits, 25);
   assert.equal(db.prepare("SELECT status FROM retirement_requests WHERE id=5").get().status, "Completed");
 });
+
+test("reverted marketplace transfer is journaled without changing portfolio, inventory or trade rows", async t => {
+  const db = fixture();
+  const running = await start(db, 3, "user", chainAdapter(db, "MARKET_TRANSFER", { success: false, eventPresent: false }));
+  await cleanup(t, db, running);
+  const intent = await post(running.base, "/api/blockchain/marketplace/transfer-intents", { tokenId: "token-7", credits: 10 });
+  assert.equal(intent.status, 201);
+  const created = await intent.json();
+  const id = created.transaction.operationId;
+  assert.equal((await post(running.base, `/api/blockchain/operations/${id}/submitted`, { txHash: TX })).status, 200);
+  const reverted = await post(running.base, `/api/blockchain/operations/${id}/confirm`, { txHash: TX });
+  assert.equal(reverted.status, 409);
+  assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=?").get(id).status, "FAILED");
+  assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE userId=2 AND tokenId='token-7'").get().creditsOwned, 10);
+  assert.equal(db.prepare("SELECT availableCredits FROM carbon_credits WHERE tokenId='token-7'").get().availableCredits, 40);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM trades").get().n, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM blockchain_operation_effect_rows WHERE phase='CONFIRMATION'").get().n, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM blockchain_operation_effect_rows WHERE phase='FAILURE'").get().n, 1);
+});
+
+test("reverted retirement is journaled without changing retirement ledger, portfolio or project totals", async t => {
+  const db = fixture();
+  const running = await start(db, 2, "user", chainAdapter(db, "RETIREMENT", { success: false, eventPresent: false }));
+  await cleanup(t, db, running);
+  const intent = await get(running.base, "/api/blockchain/retirement-intents/5");
+  assert.equal(intent.status, 200);
+  const created = await intent.json();
+  const id = created.transaction.operationId;
+  assert.equal((await post(running.base, `/api/blockchain/operations/${id}/submitted`, { txHash: TX })).status, 200);
+  const reverted = await post(running.base, `/api/blockchain/operations/${id}/confirm`, { txHash: TX });
+  assert.equal(reverted.status, 409);
+  assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=?").get(id).status, "FAILED");
+  assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE userId=2 AND tokenId='token-7'").get().creditsOwned, 10);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM retirements").get().n, 0);
+  assert.equal(db.prepare("SELECT retiredCredits FROM projects WHERE id=7").get().retiredCredits, 20);
+  assert.equal(db.prepare("SELECT status FROM retirement_requests WHERE id=5").get().status, "Approved");
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM blockchain_operation_effect_rows WHERE phase='FAILURE'").get().n, 1);
+});
+
+test("market transfer event mismatch leaves submitted operation and all local balances unchanged", async t => {
+  const db = fixture();
+  const running = await start(db, 3, "user", chainAdapter(db, "MARKET_TRANSFER", { eventPresent: false }));
+  await cleanup(t, db, running);
+  const intent = await post(running.base, "/api/blockchain/marketplace/transfer-intents", { tokenId: "token-7", credits: 10 });
+  const id = (await intent.json()).transaction.operationId;
+  assert.equal((await post(running.base, `/api/blockchain/operations/${id}/submitted`, { txHash: TX })).status, 200);
+  const mismatch = await post(running.base, `/api/blockchain/operations/${id}/confirm`, { txHash: TX });
+  assert.equal(mismatch.status, 400);
+  assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=?").get(id).status, "SUBMITTED");
+  assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE userId=2 AND tokenId='token-7'").get().creditsOwned, 10);
+  assert.equal(db.prepare("SELECT availableCredits FROM carbon_credits WHERE tokenId='token-7'").get().availableCredits, 40);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM trades").get().n, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM blockchain_operation_effect_rows WHERE phase='CONFIRMATION'").get().n, 0);
+});
+
+test("retirement event mismatch leaves request, portfolio and project totals unchanged", async t => {
+  const db = fixture();
+  const running = await start(db, 2, "user", chainAdapter(db, "RETIREMENT", { eventPresent: false }));
+  await cleanup(t, db, running);
+  const intent = await get(running.base, "/api/blockchain/retirement-intents/5");
+  const id = (await intent.json()).transaction.operationId;
+  assert.equal((await post(running.base, `/api/blockchain/operations/${id}/submitted`, { txHash: TX })).status, 200);
+  const mismatch = await post(running.base, `/api/blockchain/operations/${id}/confirm`, { txHash: TX });
+  assert.equal(mismatch.status, 400);
+  assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=?").get(id).status, "SUBMITTED");
+  assert.equal(db.prepare("SELECT creditsOwned FROM portfolio WHERE userId=2 AND tokenId='token-7'").get().creditsOwned, 10);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM retirements").get().n, 0);
+  assert.equal(db.prepare("SELECT retiredCredits FROM projects WHERE id=7").get().retiredCredits, 20);
+  assert.equal(db.prepare("SELECT status FROM retirement_requests WHERE id=5").get().status, "Approved");
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM blockchain_operation_effect_rows WHERE phase='CONFIRMATION'").get().n, 0);
+});
