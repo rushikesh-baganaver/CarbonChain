@@ -549,9 +549,6 @@ function mountBlockchainRoutes(app, db, requireAuth, requireRole, chainOverride 
         }else if(op.operationType==="ROLE_UPDATE"){
           const ev=event(verified,"OperationalRoleUpdated",a=>a.account.toLowerCase()===p.targetAddress.toLowerCase()&&a.role.toLowerCase()===chain.ROLE_HASHES[p.role].toLowerCase()&&a.enabled===p.enabled&&a.changedBy.toLowerCase()===op.walletAddress.toLowerCase());
           if(!ev)throw new Error("Expected OperationalRoleUpdated event not found.");updateOp(ev);
-        }else if(op.operationType==="ISSUANCE_CAP"){
-          const ev=event(verified,"ProjectIssuanceCapSet",a=>a.tokenId===BigInt(p.onchainTokenId)&&a.cap===BigInt(p.cap)&&a.changedBy.toLowerCase()===op.walletAddress.toLowerCase());
-          if(!ev)throw new Error("Expected ProjectIssuanceCapSet event not found.");updateOp(ev);
         }else if(op.operationType==="ISSUANCE"){
           const ev=event(verified,"CreditsIssued",a=>a.recipient.toLowerCase()===p.recipient.toLowerCase()&&a.tokenId===BigInt(p.onchainTokenId)&&a.amount===BigInt(p.credits)&&a.issuedBy.toLowerCase()===op.walletAddress.toLowerCase());
           if(!ev)throw new Error("Expected CreditsIssued event not found.");
