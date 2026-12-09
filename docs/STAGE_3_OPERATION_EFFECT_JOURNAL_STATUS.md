@@ -55,6 +55,15 @@ This branch implements lifecycle journal capture for project registration, proje
   - Added route-level tests for holder retirement reconciliation and injected confirmation-journal failure rollback.
 - Expanded the strict table/column allowlist to cover the marketplace and retirement business rows, including inserted/deleted rows and their before-images.
 - Added a legacy-schema migration integration test that mounts the blockchain routes against an isolated in-memory legacy database, verifies existing project/credit/request/trade records are preserved, checks required additive columns and foreign keys, and repeats the migration to verify idempotency.
+- Added a read-only reorganisation recovery planner:
+  - Validates operation IDs, chain identity, common-ancestor boundary, operation/header receipt-coordinate agreement, supported journal schema, contiguous effect sequences, allowlisted tables/columns, before/after image shape and SHA-256 hashes.
+  - Simulates effects in reverse canonical order and compares current database rows with each recorded after-image before proposing restoration.
+  - Detects later confirmed operations sharing dependency groups and rejects unsafe plans.
+  - Preserves operation, notification, trade and retirement audit rows in the plan rather than proposing blind deletion.
+  - The planner is explicitly `PLAN_ONLY`; it performs no database writes and is not connected to automatic recovery.
+- Hardened indexer reorganisation quarantine to include all confirmed CarbonChain operations on the affected chain above the common ancestor, including operations without ERC-1155 transfer logs and legacy operations without journal headers. The indexer preserves its cursor and block/event history when any managed operation requires review.
+- Added recovery-planner tests for clean reverse ordering, dependent-operation conflicts, later-operation conflicts, tampered journal hashes, missing journals and common-ancestor boundaries.
+- Added indexer tests proving non-transfer and legacy confirmed operations are quarantined even when no transfer event was indexed.
 - Added the Stage 3 branch to the CI push trigger and included backend syntax checking and the complete backend test suite in application checks.
 
 ## Deliberate limits
@@ -62,6 +71,8 @@ This branch implements lifecycle journal capture for project registration, proje
 - No automatic rollback or replay is enabled.
 - `ISSUANCE_CAP`, `ROLE_UPDATE`, `PLATFORM_CONTROL`, and `APPROVAL` currently journal operation lifecycle metadata only. Their external chain state is not represented as mutable local business rows.
 - Marketplace transfer and retirement capture now covers the local confirmation write sets, but safe restoration across later dependent operations has not been implemented.
+- The recovery planner is read-only. There is no transactional restore executor, canonical replay engine or automated indexer integration.
+- The planner preserves operation/trade/retirement audit rows; a future executor must add explicit reorg-review state for those rows instead of deleting evidence.
 - The journal helper remains a capture primitive, not a general-purpose safe restore engine.
 - The uploaded alternate marketplace and retirement contracts have not been imported or deployed.
 - Blockchain remains disabled. No deployment, merge, or governance change was performed.
@@ -69,10 +80,11 @@ This branch implements lifecycle journal capture for project registration, proje
 ## Required next work
 
 1. Run the migration against a separately copied version of the user's actual Windows SQLite database. Never run experimental migration work against the original database.
-2. Extend marketplace and retirement route tests to cover delegated flows, reverted receipts, mismatched events and all injected write-failure boundaries.
-3. Design and implement compare-before-restore conflict detection, dependent-operation grouping and reverse-order planning. Quarantine any conflict rather than overwriting later legitimate activity.
-4. Implement recovery/replay only after complete lifecycle coverage and conflict tests for every business-effect operation.
-5. Review the uploaded marketplace and retirement designs separately, preserving the immutable Master Admin authority model.
+2. Extend transfer and retirement route tests to cover reverted receipts, event mismatch and every journal-write rollback boundary.
+3. Implement a transactional recovery executor that rebuilds and revalidates the plan inside the SQLite transaction, restores only compare-matching rows, preserves audit records, and quarantines conflicts.
+4. Implement canonical replay for transactions re-included on the new chain branch before allowing the indexer cursor to advance.
+5. Add end-to-end reorg tests spanning indexer detection, operation quarantine, reversal planning, conflict rollback and canonical replay.
+6. Review the uploaded marketplace and retirement designs separately, preserving the immutable Master Admin authority model.
 
 ## Verification status
 
