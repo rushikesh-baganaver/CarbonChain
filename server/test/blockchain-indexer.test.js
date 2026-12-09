@@ -167,3 +167,28 @@ test("reorg conservatively quarantines legacy confirmed operations without journ
   assert.equal(db.prepare("SELECT operationType FROM blockchain_reorg_incidents WHERE txHash=?").get(txHash).operationType,"PROJECT_REGISTRATION");
   db.close();
 });
+
+test("reorg quarantines reverted receipt operations whose receipt block is removed", () => {
+  const db=fixture();
+  const address="0x0000000000000000000000000000000000000009";
+  const txHash="0x"+"d3".repeat(32);
+  const result=db.prepare(`
+    INSERT INTO blockchain_operations(operationType,txHash,status,chainId,blockNumber,logIndex,updatedAt,errorMessage)
+    VALUES('PROJECT_VERIFICATION',?,'FAILED',31337,22,NULL,CURRENT_TIMESTAMP,'Transaction reverted on-chain')
+  `).run(txHash);
+  const operation=db.prepare("SELECT * FROM blockchain_operations WHERE id=?").get(result.lastInsertRowid);
+  operationJournal.recordEffect(db,operation,{
+    phase:"FAILURE",tableName:"blockchain_operations",rowKey:{id:operation.id},
+    fields:{status:true,txHash:true,chainId:true,blockNumber:true,errorMessage:true,updatedAt:true},
+    before:{status:"SUBMITTED",txHash,chainId:31337,blockNumber:null,errorMessage:null,updatedAt:operation.updatedAt},
+    after:operation
+  });
+  operationJournal.setReceiptMetadata(db,operation.id,{
+    chainId:31337,contractAddress:address,txHash,blockNumber:22,logIndex:null
+  },"APPLIED");
+
+  assert.throws(() => indexer.rollback(db,31337,address,19), /quarantined for manual reconciliation/);
+  assert.equal(db.prepare("SELECT status FROM blockchain_operations WHERE id=?").get(operation.id).status,"REORG_REVIEW_REQUIRED");
+  assert.equal(db.prepare("SELECT operationType FROM blockchain_reorg_incidents WHERE txHash=?").get(txHash).operationType,"PROJECT_VERIFICATION");
+  db.close();
+});
