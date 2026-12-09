@@ -18,6 +18,7 @@ function setup() {
     CREATE TABLE portfolio(id INTEGER PRIMARY KEY,userId INTEGER,tokenId TEXT,creditsOwned REAL,totalSpent REAL);
     INSERT INTO portfolio VALUES(10,2,'CC-7',90,0);
   `);
+  db.exec("CREATE TABLE blockchain_reorg_incidents(id INTEGER PRIMARY KEY,chainId INTEGER,contractAddress TEXT,ancestorBlock INTEGER,txHash TEXT,blockNumber INTEGER,status TEXT)");
   journal.ensureSchema(db);
   const op = { id: 1, operationType: "MARKET_TRANSFER", status: "PENDING", txHash: null,
     chainId: null, blockNumber: null, logIndex: null, errorMessage: null, updatedAt: "t1" };
