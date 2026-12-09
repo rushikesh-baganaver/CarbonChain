@@ -2,7 +2,7 @@
 
 ## Scope
 
-This branch implements lifecycle journal capture for project registration, project verification, issuance-cap preparation, role delegation, platform control, holder approval, credit issuance, marketplace transfers, and retirements. It does not enable automatic reorg reversal. The indexer remains fail-closed for app-managed operations.
+This branch implements lifecycle journal capture for project registration, project verification, issuance-cap preparation, role delegation, platform control, holder approval, credit issuance, marketplace transfers, and retirements. Reorganisation recovery is a deliberate, Master Admin-approved operation. The indexer remains fail-closed for app-managed operations and never performs an automatic reversal.
 
 ## Implemented
 
@@ -82,12 +82,11 @@ This branch implements lifecycle journal capture for project registration, proje
 
 ## Required next work
 
-1. Run the migration against a separately copied version of the user's actual Windows SQLite database. Never run experimental migration work against the original database.
-2. Extend transfer and retirement route tests to cover reverted receipts, event mismatch and every journal-write rollback boundary.
-3. Implement a transactional recovery executor that rebuilds and revalidates the plan inside the SQLite transaction, restores only compare-matching rows, preserves audit records, and quarantines conflicts.
-4. Implement canonical replay for transactions re-included on the new chain branch before allowing the indexer cursor to advance.
-5. Add end-to-end reorg tests spanning indexer detection, operation quarantine, reversal planning, conflict rollback and canonical replay.
-6. Review the uploaded marketplace and retirement designs separately, preserving the immutable Master Admin authority model.
+1. Run the migration and recovery integration suite against a separately copied version of the user's actual Windows SQLite database. Never run experimental migration work against the original database.
+2. Add full event-specific reconciliation for non-transfer operations (project registration/verification, cap changes, role updates, pause/unpause, issuance and retirement) so canonical re-inclusion can be reviewed and reconciled without guessing.
+3. Add browser-level UI for the Master Admin preview/approval endpoints; the secured API workflow is implemented, but no dashboard controls have been added.
+4. Add a complete forked-chain end-to-end test that spans detection, quarantine, canonical orphan proof, Master Admin approval, transactional restoration, indexer rewind, re-inclusion quarantine and audit retention.
+5. Review the uploaded marketplace and retirement designs separately, preserving the immutable Master Admin authority model.
 
 ## Verification status
 
@@ -113,5 +112,8 @@ This confirms the configured CI checks passed for the recorded commit. It does n
 - Transactional restoration is implemented in `blockchain-operation-recovery-executor.js`; it requires a verified proof callback for each operation and re-runs the planner within the write transaction.
 - The executor retains operation, trade, retirement, notification and price-history audit evidence; restores only journaled app rows; and updates recovery incident and indexer checkpoint state atomically.
 - The indexer can replay a reversed transfer-event key. If an app-managed transaction reappears after recovery, it is quarantined again rather than double-applying portfolio balances.
-- The executor is not yet exposed through an administrative endpoint. Do not run it against the live user database until a separate copied-database integration test and Master Admin-only approval workflow are complete.
-- Latest CI runs are being checked after these additions; do not treat an earlier green run as verification of the latest code.
+- Added `blockchain-recovery-admin-routes.js` and mounted it in `server/server.js`. The Master Admin can create a ten-minute preview and execute only that exact plan with an exact-count confirmation phrase. Approvals are user-bound, chain/contract-bound, digest-bound, one-use, and retained in an audit table.
+- Recovery approval checks both the authenticated account role and the linked immutable contract Master Admin wallet. Admins and Reviewers cannot invoke the endpoints.
+- The execute route rechecks the plan before claiming approval, enforces the configured minimum finality depth (default 12 unless explicitly configured), caps the scan window, and invokes the canonical orphan proof scanner before the transactional executor.
+- Added indexer detection for canonical re-inclusion of every previously reversed operation, including non-transfer operations. Such operations are re-quarantined with the original common ancestor retained; no local business projection is automatically replayed.
+- This workflow is an API capability, not a completed dashboard. Do not run it against the user's live database; a separate copied-database migration/recovery test and a full forked-chain E2E test remain required.
