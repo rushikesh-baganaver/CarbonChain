@@ -103,7 +103,7 @@ test("reverted issuance journals failure and creates no local credit records",as
 });
 
 test("issuance confirmation journal failure rolls back every ledger and project effect",async t=>{
- const db=fixture(),running=await start(db,fakeChain());t.after(async()=>{await new Promise(running.server.close(running.server.close));db.close();});
+ const db=fixture(),running=await start(db,fakeChain());t.after(async()=>{await new Promise(resolve=>running.server.close(resolve));db.close();});
  const body=await createIntent(running.base),id=body.transaction.operationId;await submit(running.base,id);
  db.exec("CREATE TRIGGER reject_confirmation BEFORE INSERT ON blockchain_operation_effect_rows WHEN NEW.phase='CONFIRMATION' BEGIN SELECT RAISE(ABORT,'injected journal failure'); END;");
  const r=await post(running.base,`/api/blockchain/operations/${id}/confirm`,{txHash:TX});
