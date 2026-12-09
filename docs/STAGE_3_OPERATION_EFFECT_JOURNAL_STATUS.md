@@ -2,7 +2,7 @@
 
 ## Scope
 
-This branch implements journal capture for project registration, project verification, issuance-cap preparation, role delegation, platform control, holder approval, and credit issuance operations. It does not enable automatic reorg reversal. The indexer remains fail-closed for app-managed operations.
+This branch implements lifecycle journal capture for project registration, project verification, issuance-cap preparation, role delegation, platform control, holder approval, credit issuance, marketplace transfers, and retirements. It does not enable automatic reorg reversal. The indexer remains fail-closed for app-managed operations.
 
 ## Implemented
 
@@ -44,24 +44,35 @@ This branch implements journal capture for project registration, project verific
   - Reverted receipt: failure-derived operation and project verification changes are journaled atomically.
 - Added Express route-level tests for registration and verification lifecycles, including intent, submission, successful confirmation, reverted receipt handling, and injected journal-write failures/rollback. Registration route tests additionally cover mismatched calldata, mismatched receipt hash, unauthorized transaction sender, and missing registration event.
 - Added a lifecycle dependency map covering the remaining operation types and identifying recovery hazards/dependency groups.
+- Integrated journal capture for `MARKET_TRANSFER` (holder-signed and delegated):
+  - Intent creation and submission are journaled; the holder-signed flow also captures the seller notification insert in the same transaction as the operation intent.
+  - Successful confirmation captures seller portfolio decrement and possible row deletion, buyer portfolio update/insert, credit availability decrement, both trade inserts, operation confirmation and receipt coordinates in one SQLite transaction.
+  - Reverted receipts journal the failed operation without applying portfolio, inventory or trade changes.
+  - Added route-level tests for holder-signed transfer reconciliation, full effect ordering, seller-row deletion, buyer-row insertion and injected intent journal failure.
+- Integrated journal capture for `RETIREMENT` (holder-signed and delegated intent preparation):
+  - Intent creation and retirement-request reference updates are captured atomically; submission and reverted-receipt operation state are journaled.
+  - Successful confirmation captures holder portfolio decrement and possible deletion, retirement ledger insertion, project retired-credit/status changes, retirement-request completion, operation confirmation and receipt coordinates in one SQLite transaction.
+  - Added route-level tests for holder retirement reconciliation and injected confirmation-journal failure rollback.
+- Expanded the strict table/column allowlist to cover the marketplace and retirement business rows, including inserted/deleted rows and their before-images.
+- Added a legacy-schema migration integration test that mounts the blockchain routes against an isolated in-memory legacy database, verifies existing project/credit/request/trade records are preserved, checks required additive columns and foreign keys, and repeats the migration to verify idempotency.
 - Added the Stage 3 branch to the CI push trigger and included backend syntax checking and the complete backend test suite in application checks.
 
 ## Deliberate limits
 
 - No automatic rollback or replay is enabled.
-- `MARKET_TRANSFER` and `RETIREMENT` business effects are not yet journaled. Issuance-cap, role-update, platform-control, and approval currently journal operation metadata only, not external chain state as local business rows.
-- Other operation types retain their existing behavior. Their reorg handling remains quarantine/manual review.
-- The current journal helper is an initial schema and capture primitive, not yet a general-purpose safe restore engine.
+- `ISSUANCE_CAP`, `ROLE_UPDATE`, `PLATFORM_CONTROL`, and `APPROVAL` currently journal operation lifecycle metadata only. Their external chain state is not represented as mutable local business rows.
+- Marketplace transfer and retirement capture now covers the local confirmation write sets, but safe restoration across later dependent operations has not been implemented.
+- The journal helper remains a capture primitive, not a general-purpose safe restore engine.
 - The uploaded alternate marketplace and retirement contracts have not been imported or deployed.
 - Blockchain remains disabled. No deployment, merge, or governance change was performed.
 
 ## Required next work
 
-1. Verify the migration against a separately copied version of the user's existing Windows SQLite database. Never run experimental migration work against the original database.
-2. Add and run dedicated route-level tests for `ROLE_UPDATE`, `PLATFORM_CONTROL`, and `APPROVAL`, including intent, submission, confirmation, revert, event mismatch and injected journal-write failure.
-3. Implement marketplace transfer and retirement journaling only after dependency-aware, compare-before-restore conflict handling is designed and tested.
-5. Implement safe recovery/replay only after the relevant operation types have complete lifecycle coverage and conflict tests.
-6. Review the uploaded marketplace and retirement designs separately, preserving the immutable Master Admin authority model.
+1. Run the migration against a separately copied version of the user's actual Windows SQLite database. Never run experimental migration work against the original database.
+2. Extend marketplace and retirement route tests to cover delegated flows, reverted receipts, mismatched events and all injected write-failure boundaries.
+3. Design and implement compare-before-restore conflict detection, dependent-operation grouping and reverse-order planning. Quarantine any conflict rather than overwriting later legitimate activity.
+4. Implement recovery/replay only after complete lifecycle coverage and conflict tests for every business-effect operation.
+5. Review the uploaded marketplace and retirement designs separately, preserving the immutable Master Admin authority model.
 
 ## Verification status
 
