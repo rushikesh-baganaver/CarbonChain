@@ -3,7 +3,7 @@ name: CarbonChain CI
 on:
   workflow_dispatch:
   push:
-    branches: [main, feature/onchain-marketplace-retirement, feature/onchain-marketplace-retirement-final, feature/onchain-marketplace-retirement-qa, feature/integrated-lifecycle-reconciliation, test/master-admin-governance-security, hardening/stage-1-governance-provisioning, hardening/stage-2-reorg-reconciliation]
+    branches: [main, feature/onchain-marketplace-retirement, feature/onchain-marketplace-retirement-final, feature/onchain-marketplace-retirement-qa, feature/integrated-lifecycle-reconciliation, test/master-admin-governance-security, hardening/stage-1-governance-provisioning, hardening/stage-2-reorg-reconciliation, hardening/stage-3-operation-effect-journal]
   pull_request:
     branches: [main]
 
@@ -61,7 +61,7 @@ jobs:
       - name: Install backend dependencies
         run: npm install --prefix server
       - name: Check backend JavaScript syntax
-        run: node --check server/server.js && node --check server/blockchain.js && node --check server/blockchain-routes.js && npm test --prefix server
+        run: node --check server/server.js && node --check server/blockchain.js && node --check server/blockchain-routes.js && node --check server/blockchain-operation-journal.js && npm test --prefix server
       - name: Install frontend dependencies
         run: npm ci --prefix client
       - name: Build frontend
