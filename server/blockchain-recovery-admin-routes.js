@@ -100,7 +100,8 @@ function mountBlockchainRecoveryAdminRoutes(app, db, requireAuth, requireRole, c
           ancestorBlock, operationOrder: plan.operationOrder,
           effectCount: plan.effectCount,
           preservedAuditEffectCount: plan.preservedAuditEffectCount,
-          confirmationPhrase: "REVERSE " + operationIds.length + " OPERATIONS",\n          approvalMessage: signedMessage,
+          confirmationPhrase: "REVERSE " + operationIds.length + " OPERATIONS",
+          approvalMessage: signedMessage,
           warning: "Preview only. Execution requires this Master Admin approval, a fresh canonical orphan proof for every transaction, and an unchanged recovery plan."
         });
       } catch (error) {
