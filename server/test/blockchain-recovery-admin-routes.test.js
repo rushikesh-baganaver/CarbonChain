@@ -23,7 +23,7 @@ test("recovery approval requires the immutable Master Admin root wallet", () => 
     }
   };
   assert.ok(assertRootMasterAdmin(db, 7, { masterAdmin: "0x2222222222222222222222222222222222222222" }));
-  assert.throws(() => assertRootMasterAdmin(db, 7, { masterAdmin: "0x3333333333333333333333333333333333333333" }), /immutable contract Master Admin/);
+  assert.throws(() => assertRootMasterAdmin(db, 7, { masterAdmin: "0x3333333333333333333333333333333333333333" }), /verified immutable Master Admin root wallet/);
 });
 
 test("root-wallet approval message binds the exact recovery plan and operation set", () => {
