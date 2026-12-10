@@ -8,6 +8,70 @@ const PRESERVED_AUDIT_TABLES = new Set([
   "blockchain_operations", "notifications", "credit_price_history", "trades", "retirements"
 ]);
 
+function normalizeProofSnapshot(proof, expected) {
+  const integerFields = [
+    "chainId",
+    "ancestorBlock",
+    "stableHead",
+    "finalityDepth",
+    "canonicalHeadNumber",
+    "scannedFromBlock",
+    "scannedThroughBlock"
+  ];
+
+  const values = {};
+
+  for (const field of integerFields) {
+    if (typeof proof[field] !== "number" || !Number.isSafeInteger(proof[field]) || proof[field] < 0) {
+      throw new Error("Recovery execution refused: canonical proof contains invalid snapshot metadata.");
+    }
+    values[field] = proof[field];
+
+    if (!Number.isSafeInteger(values[field]) || values[field] < 0) {
+      throw new Error("Recovery execution refused: canonical proof contains invalid snapshot metadata.");
+    }
+  }
+
+  const contractAddress = String(proof.contractAddress || "");
+  const canonicalHeadHash = String(proof.canonicalHeadHash || "");
+
+  if (!/^0x[0-9a-fA-F]{40}$/.test(contractAddress) ||
+      !/^0x[0-9a-fA-F]{64}$/.test(canonicalHeadHash) ||
+      values.finalityDepth < 1 ||
+      values.stableHead <= values.ancestorBlock ||
+      values.canonicalHeadNumber - values.stableHead !== values.finalityDepth ||
+      values.scannedFromBlock !== values.ancestorBlock + 1 ||
+      values.scannedThroughBlock !== values.stableHead ||
+      values.chainId !== Number(expected.chainId) ||
+      values.ancestorBlock !== Number(expected.ancestorBlock) ||
+      contractAddress.toLowerCase() !== String(expected.contractAddress).toLowerCase()) {
+    throw new Error("Recovery execution refused: canonical proof contains inconsistent snapshot metadata.");
+  }
+
+  return {
+    ...values,
+    contractAddress: contractAddress.toLowerCase(),
+    canonicalHeadHash: canonicalHeadHash.toLowerCase()
+  };
+}
+
+function assertSameProofSnapshot(first, next) {
+  const fields = [
+    "chainId",
+    "contractAddress",
+    "ancestorBlock",
+    "stableHead",
+    "finalityDepth",
+    "canonicalHeadNumber",
+    "canonicalHeadHash",
+    "scannedFromBlock",
+    "scannedThroughBlock"
+  ];
+
+  if (fields.some(field => first[field] !== next[field])) {
+    throw new Error("Recovery execution refused: operations do not share the same canonical chain snapshot.");
+  }
+}
 function quote(identifier) {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(identifier)) throw new Error("Unsafe SQL identifier.");
   return '"' + identifier + '"';
@@ -99,22 +163,35 @@ async function executeReorgRecovery(db, options = {}) {
 
   const initialPlan = buildReorgRecoveryPlan(db, { operationIds, chainId, contractAddress, ancestorBlock });
   const proofs = new Map();
+  let sharedSnapshot = null;
+
   for (const operation of initialPlan.operationOrder) {
     const proof = await verifyOrphanProof(operation, {
       chainId, contractAddress, ancestorBlock
     });
+
     if (!proof || proof.classification !== "ORPHANED_PROVEN" ||
-        proof.txHash?.toLowerCase() !== operation.txHash.toLowerCase() ||
-        Number(proof.chainId) !== Number(chainId) ||
-        proof.contractAddress?.toLowerCase() !== contractAddress.toLowerCase() ||
-        Number(proof.ancestorBlock) !== Number(ancestorBlock) ||
-        !Number.isSafeInteger(Number(proof.stableHead)) ||
-        Number(proof.stableHead) <= Number(operation.blockNumber)) {
+        typeof proof.txHash !== "string" ||
+        proof.txHash.toLowerCase() !== operation.txHash.toLowerCase()) {
       throw new Error("Recovery execution refused: canonical orphan proof is missing, incomplete or mismatched.");
     }
+
+    const snapshot = normalizeProofSnapshot(proof, {
+      chainId, contractAddress, ancestorBlock
+    });
+
+    if (snapshot.stableHead <= Number(operation.blockNumber)) {
+      throw new Error("Recovery execution refused: canonical orphan proof does not cover the operation block.");
+    }
+
+    if (sharedSnapshot === null) {
+      sharedSnapshot = snapshot;
+    } else {
+      assertSameProofSnapshot(sharedSnapshot, snapshot);
+    }
+
     proofs.set(Number(operation.operationId), proof);
   }
-
   const execute = db.transaction(() => {
     // Rebuild inside the write transaction. This rechecks journal hashes,
     // dependency ordering and every current after-image against concurrent edits.

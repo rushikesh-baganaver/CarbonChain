@@ -105,7 +105,10 @@ function seedRecoveryScenario(db) {
 
 const proven = async operation => ({
   classification: "ORPHANED_PROVEN", txHash: operation.txHash, chainId: CHAIN,
-  contractAddress: CONTRACT, ancestorBlock: 100, stableHead: 180
+  contractAddress: CONTRACT, ancestorBlock: 100, stableHead: 180,
+  finalityDepth: 12, canonicalHeadNumber: 192,
+  canonicalHeadHash: "0x" + "ab".repeat(32),
+  scannedFromBlock: 101, scannedThroughBlock: 180
 });
 
 function recoveryOptions() {
